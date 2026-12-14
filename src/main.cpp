@@ -1,0 +1,52 @@
+#include <graphics.h>
+#include <windows.h>
+
+#include "game.h"
+#include "map.h"
+#include "render.h"
+#include "input.h"
+
+/* 按物理像素渲染，避免系统 DPI 缩放把画面拉伸导致文字与线条发虚。
+   该函数在旧版 MinGW 的导入库里缺失，因此运行时动态获取。 */
+typedef BOOL(WINAPI *PFN_SET_DPI_AWARE)(void);
+
+static void enable_dpi_awareness(void)
+{
+	HMODULE user32 = GetModuleHandleA("user32.dll");
+	PFN_SET_DPI_AWARE fn;
+
+	if (user32 == NULL)
+		return;
+
+	fn = (PFN_SET_DPI_AWARE)GetProcAddress(user32, "SetProcessDPIAware");
+	if (fn != NULL)
+		fn();
+}
+
+int main(void)
+{
+	GameState state;
+
+	enable_dpi_awareness();
+	initgraph(WIN_W, WIN_H);
+	SetWindowTextA(GetHWnd(), "探路者：最短路径");
+
+	ZeroMemory(&state, sizeof(state));
+	state.map_status = map_load(&state.map);
+	if (state.map_status == MAP_OK) {
+		game_reset(&state);
+	} else {
+		state.phase = PHASE_FATAL;
+	}
+
+	BeginBatchDraw();
+	while (IsWindow(GetHWnd()) && !state.quit) {
+		input_handle(&state);
+		render_frame(&state);
+		FlushBatchDraw();
+		Sleep(10);
+	}
+	EndBatchDraw();
+	closegraph();
+	return 0;
+}
