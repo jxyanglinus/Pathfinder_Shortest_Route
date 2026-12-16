@@ -2,9 +2,9 @@
 #define GAME_H
 
 /* 地图与窗口尺寸（格数 / 像素） */
-#define COLS        20
-#define ROWS        20
-#define CELL_SIZE   40
+#define COLS        16
+#define ROWS        16
+#define CELL_SIZE   50
 
 #define MAP_PIXEL_W (COLS * CELL_SIZE)
 #define MAP_PIXEL_H (ROWS * CELL_SIZE)
@@ -45,12 +45,21 @@ typedef enum {
 #define CHOICE_EXIT    0
 #define CHOICE_RESTART 1
 
+/* 角色朝向 */
+typedef enum {
+	FACE_DOWN = 0,
+	FACE_UP,
+	FACE_LEFT,
+	FACE_RIGHT
+} Facing;
+
 /* 全局游戏状态 */
 typedef struct {
 	MapData map;
 	MapStatus map_status;
 	int player_col;
 	int player_row;
+	int facing;
 	int steps;
 	GamePhase phase;
 	int choice;

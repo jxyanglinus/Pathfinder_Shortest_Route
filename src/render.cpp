@@ -5,6 +5,7 @@
 
 #include "game.h"
 #include "render.h"
+#include "sprite.h"
 
 /* 配色 */
 #define COL_BG          RGB(22, 24, 30)
@@ -18,11 +19,7 @@
 #define COL_WALL_LO     RGB(58, 62, 72)
 #define COL_WALL_SHADOW RGB(32, 34, 39)
 #define COL_START       RGB(74, 134, 188)
-#define COL_START_IN    RGB(26, 42, 58)
 #define COL_END         RGB(216, 174, 80)
-#define COL_PLAYER      RGB(96, 206, 255)
-#define COL_PLAYER_HI   RGB(224, 245, 255)
-#define COL_PLAYER_SH   RGB(18, 56, 78)
 #define COL_TEXT        RGB(214, 220, 232)
 #define COL_TEXT_DIM    RGB(130, 138, 156)
 #define COL_ACCENT      RGB(96, 206, 255)
@@ -36,7 +33,7 @@ static void ui_font(int height, int weight)
 	lf.lfHeight = height;
 	lf.lfWeight = weight;
 	lf.lfCharSet = GB2312_CHARSET;
-	lf.lfQuality = CLEARTYPE_QUALITY;
+	lf.lfQuality = NONANTIALIASED_QUALITY;
 	strcpy(lf.lfFaceName, "微软雅黑");
 	settextstyle(&lf);
 }
@@ -93,32 +90,30 @@ static void draw_wall(int c, int r)
 
 static void draw_start_marker(const GameState *state)
 {
-	int cx = state->map.start_col * CELL_SIZE + CELL_SIZE / 2;
-	int cy = state->map.start_row * CELL_SIZE + CELL_SIZE / 2;
+	int x = state->map.start_col * CELL_SIZE;
+	int y = state->map.start_row * CELL_SIZE;
+	int x2 = x + CELL_SIZE - 1;
+	int y2 = y + CELL_SIZE - 1;
 
 	setfillcolor(COL_START);
-	solidcircle(cx, cy, 13);
-	setfillcolor(COL_START_IN);
-	solidcircle(cx, cy, 8);
+	solidrectangle(x + 4, y + 4, x2 - 4, y + 7);
+	solidrectangle(x + 4, y2 - 7, x2 - 4, y2 - 4);
+	solidrectangle(x + 4, y + 4, x + 7, y2 - 4);
+	solidrectangle(x2 - 7, y + 4, x2 - 4, y2 - 4);
 }
 
 static void draw_end_marker(const GameState *state)
 {
+	static const int half_w[7] = { 4, 8, 12, 14, 12, 8, 4 };
 	int cx = state->map.end_col * CELL_SIZE + CELL_SIZE / 2;
 	int cy = state->map.end_row * CELL_SIZE + CELL_SIZE / 2;
-	POINT pts[4];
-
-	pts[0].x = cx;
-	pts[0].y = cy - 14;
-	pts[1].x = cx + 12;
-	pts[1].y = cy;
-	pts[2].x = cx;
-	pts[2].y = cy + 14;
-	pts[3].x = cx - 12;
-	pts[3].y = cy;
+	int i;
 
 	setfillcolor(COL_END);
-	solidpolygon(pts, 4);
+	for (i = 0; i < 7; i++) {
+		int top = cy - 14 + i * 4;
+		solidrectangle(cx - half_w[i], top, cx + half_w[i], top + 3);
+	}
 }
 
 static void draw_map(const GameState *state)
@@ -136,23 +131,71 @@ static void draw_map(const GameState *state)
 			if (state->map.tiles[r][c] == TILE_WALL)
 				draw_wall(c, r);
 
-	draw_start_marker(state);
+	/* 玩家站在起点上时不再重复绘制起点标记，避免外圈露出蓝框 */
+	if (state->player_col != state->map.start_col ||
+		state->player_row != state->map.start_row)
+		draw_start_marker(state);
+
 	draw_end_marker(state);
 }
 
-static void draw_player(int c, int r)
+static COLORREF sprite_color(char ch)
 {
-	int x = c * CELL_SIZE;
-	int y = r * CELL_SIZE;
+	switch (ch) {
+	case 'O':
+		return RGB(24, 26, 32);
+	case 'F':
+		return RGB(217, 139, 74);
+	case 'W':
+		return RGB(242, 226, 196);
+	case 'E':
+		return RGB(32, 34, 40);
+	case 'P':
+		return RGB(226, 150, 150);
+	case 'H':
+		return RGB(200, 162, 100);
+	case 'R':
+		return RGB(178, 70, 47);
+	case 'B':
+		return RGB(122, 90, 56);
+	case 'N':
+		return RGB(85, 64, 31);
+	default:
+		return RGB(0, 0, 0);
+	}
+}
 
-	setfillcolor(COL_PLAYER_SH);
-	solidroundrect(x + 6, y + 8, x + CELL_SIZE - 5, y + CELL_SIZE - 1, 12, 12);
+/* 把 20x20 的角色像素图按 2 倍放大绘制到网格上，朝右时水平镜像侧面图 */
+static void draw_player(const GameState *state)
+{
+	const char *const *sprite;
+	int mirror = 0;
+	int x0 = state->player_col * CELL_SIZE;
+	int y0 = state->player_row * CELL_SIZE;
+	int y, x;
 
-	setfillcolor(COL_PLAYER);
-	solidroundrect(x + 6, y + 4, x + CELL_SIZE - 5, y + CELL_SIZE - 7, 12, 12);
+	if (state->facing == FACE_UP) {
+		sprite = SPRITE_BACK;
+	} else if (state->facing == FACE_LEFT || state->facing == FACE_RIGHT) {
+		sprite = SPRITE_SIDE;
+		mirror = (state->facing == FACE_RIGHT);
+	} else {
+		sprite = SPRITE_FRONT;
+	}
 
-	setfillcolor(COL_PLAYER_HI);
-	solidroundrect(x + 10, y + 8, x + CELL_SIZE - 9, y + 15, 8, 8);
+	for (y = 0; y < SPRITE_SIZE; y++) {
+		for (x = 0; x < SPRITE_SIZE; x++) {
+			char ch = sprite[y][mirror ? (SPRITE_SIZE - 1 - x) : x];
+			int px = x0 + x * SPRITE_SCALE;
+			int py = y0 + y * SPRITE_SCALE;
+
+			if (ch == '.')
+				continue;
+
+			setfillcolor(sprite_color(ch));
+			solidrectangle(px, py, px + SPRITE_SCALE - 1, py + SPRITE_SCALE - 1);
+		}
+	}
 }
 
 static void draw_panel_item(int x, int y, const char *label, const char *value, int value_height)
@@ -245,16 +288,16 @@ static void draw_button(int x, int y, int w, int h, const char *label, int selec
 {
 	if (selected) {
 		setfillcolor(RGB(36, 86, 120));
-		solidroundrect(x, y, x + w, y + h, 14, 14);
+		solidrectangle(x, y, x + w, y + h);
 		setlinecolor(COL_ACCENT);
 	} else {
 		setfillcolor(RGB(42, 46, 56));
-		solidroundrect(x, y, x + w, y + h, 14, 14);
+		solidrectangle(x, y, x + w, y + h);
 		setlinecolor(RGB(62, 68, 82));
 	}
 
 	setlinestyle(PS_SOLID, 2);
-	roundrect(x, y, x + w, y + h, 14, 14);
+	rectangle(x, y, x + w, y + h);
 
 	ui_font(24, FW_BOLD);
 	settextcolor(selected ? RGB(240, 250, 255) : RGB(166, 174, 190));
@@ -280,10 +323,10 @@ static void draw_cleared(const GameState *state)
 	dim_screen(0, 0, WIN_W, WIN_H);
 
 	setfillcolor(RGB(10, 11, 15));
-	solidroundrect(left + 8, top + 10, left + w + 8, top + h + 10, 20, 20);
+	solidrectangle(left + 8, top + 10, left + w + 8, top + h + 10);
 
 	setfillcolor(RGB(30, 33, 42));
-	solidroundrect(left, top, left + w, top + h, 20, 20);
+	solidrectangle(left, top, left + w, top + h);
 
 	setfillcolor(COL_END);
 	solidrectangle(left + 20, top + 2, left + w - 20, top + 5);
@@ -335,7 +378,7 @@ void render_frame(const GameState *state)
 	}
 
 	draw_map(state);
-	draw_player(state->player_col, state->player_row);
+	draw_player(state);
 	draw_panel(state);
 
 	if (state->phase == PHASE_CLEARED)

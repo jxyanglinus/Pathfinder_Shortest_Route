@@ -12,6 +12,7 @@ void game_reset(GameState *state)
 {
 	state->player_col = state->map.start_col;
 	state->player_row = state->map.start_row;
+	state->facing = FACE_DOWN;
 	state->steps = 0;
 	state->choice = CHOICE_RESTART;
 	state->phase = PHASE_PLAYING;
@@ -42,15 +43,19 @@ static void handle_playing(GameState *state, BYTE vk)
 {
 	switch (vk) {
 	case 'W':
+		state->facing = FACE_UP;
 		try_move(state, 0, -1);
 		break;
 	case 'S':
+		state->facing = FACE_DOWN;
 		try_move(state, 0, 1);
 		break;
 	case 'A':
+		state->facing = FACE_LEFT;
 		try_move(state, -1, 0);
 		break;
 	case 'D':
+		state->facing = FACE_RIGHT;
 		try_move(state, 1, 0);
 		break;
 	default:
