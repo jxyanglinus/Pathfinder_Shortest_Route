@@ -1,5 +1,6 @@
 #include <graphics.h>
 #include <windows.h>
+#include <imm.h>
 
 #include "game.h"
 #include "map.h"
@@ -28,8 +29,12 @@ int main(void)
 	GameState state;
 
 	enable_dpi_awareness();
+	/* 禁止输入法接管本线程窗口，避免中文输入法把 WASD 拦截成拼音选字框 */
+	ImmDisableIME(0);
 	initgraph(WIN_W, WIN_H);
 	SetWindowTextA(GetHWnd(), "探路者：最短路径");
+	/* 双保险：解除已附着到窗口的输入法上下文 */
+	ImmAssociateContext(GetHWnd(), NULL);
 
 	ZeroMemory(&state, sizeof(state));
 	state.map_status = map_load(&state.map);

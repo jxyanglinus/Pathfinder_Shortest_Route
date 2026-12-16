@@ -5,8 +5,17 @@
 #include "game.h"
 #include "input.h"
 
-/* 键盘按下集合，保证按住不放也只走一格 */
-static unsigned char s_key_down[256];
+/* 记录上一帧各键是否按下，用于在轮询中检测“刚按下”的边沿 */
+static unsigned char s_key_prev[256];
+
+static int poll_key_edge(int vk, int foreground)
+{
+	int raw = (GetAsyncKeyState(vk) & 0x8000) != 0;
+	int edge = raw && !s_key_prev[vk] && foreground;
+
+	s_key_prev[vk] = (unsigned char)(raw ? 1 : 0);
+	return edge;
+}
 
 void game_reset(GameState *state)
 {
@@ -39,7 +48,7 @@ static void try_move(GameState *state, int dc, int dr)
 	}
 }
 
-static void handle_playing(GameState *state, BYTE vk)
+static void handle_playing(GameState *state, int vk)
 {
 	switch (vk) {
 	case 'W':
@@ -63,7 +72,7 @@ static void handle_playing(GameState *state, BYTE vk)
 	}
 }
 
-static void handle_cleared(GameState *state, BYTE vk)
+static void handle_cleared(GameState *state, int vk)
 {
 	switch (vk) {
 	case VK_LEFT:
@@ -85,25 +94,30 @@ static void handle_cleared(GameState *state, BYTE vk)
 
 void input_handle(GameState *state)
 {
+	static const int play_keys[4] = { 'W', 'S', 'A', 'D' };
+	static const int clear_keys[3] = { VK_LEFT, VK_RIGHT, VK_RETURN };
 	ExMessage msg;
+	int foreground;
+	int i;
 
-	while (peekmessage(&msg, EX_KEY)) {
-		if (msg.message == WM_KEYUP) {
-			s_key_down[msg.vkcode] = 0;
-			continue;
+	/* 仍然抽取消息，保证 EasyX 窗口的消息队列正常流转 */
+	while (peekmessage(&msg, EX_KEY))
+		;
+
+	foreground = (GetForegroundWindow() == GetHWnd());
+
+	if (state->phase == PHASE_PLAYING) {
+		for (i = 0; i < 4; i++) {
+			if (poll_key_edge(play_keys[i], foreground))
+				handle_playing(state, play_keys[i]);
 		}
-		if (msg.message != WM_KEYDOWN)
-			continue;
-		if (s_key_down[msg.vkcode])
-			continue;
-
-		s_key_down[msg.vkcode] = 1;
-
-		if (state->phase == PHASE_PLAYING)
-			handle_playing(state, msg.vkcode);
-		else if (state->phase == PHASE_CLEARED)
-			handle_cleared(state, msg.vkcode);
-		else if (msg.vkcode == VK_RETURN)
+	} else if (state->phase == PHASE_CLEARED) {
+		for (i = 0; i < 3; i++) {
+			if (poll_key_edge(clear_keys[i], foreground))
+				handle_cleared(state, clear_keys[i]);
+		}
+	} else if (state->phase == PHASE_FATAL) {
+		if (poll_key_edge(VK_RETURN, foreground))
 			state->quit = 1;
 	}
 }
