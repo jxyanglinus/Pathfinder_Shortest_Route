@@ -3,21 +3,21 @@
 
 /* 角色像素画布为 25x25 逻辑像素，每个逻辑像素在屏幕上画成 2x2，正好铺满一个 50x50 网格。
    花括号内每个字符是一种颜色，'.' 表示透明。
-   O 描边  F 毛色  W 口鼻  E 眼睛  P 鼻头与耳内  H 帽子  R 帽带  B 背包  N 背包扣 */
+   O 描边  F 毛色  W 口鼻  E 眼睛  P 鼻头与耳内  B 背包  N 背包扣 */
 
 #define SPRITE_SIZE 25
 #define SPRITE_SCALE 2
 
-/* 正面（朝下）：高尖耳露出帽外、杏眼、粉鼻 */
+/* 正面（朝下）：三角形尖耳底边齐平于头顶、杏眼、粉鼻 */
 static const char *const SPRITE_FRONT[SPRITE_SIZE] = {
 	".........................",
 	".........................",
-	"......OFO.......OFO......",
-	"......OFO.OOOOO.OFO......",
-	"......OFOOHHHHHOOFO......",
-	"......OFOOHHHHHOOFO......",
-	".....OFPFORRRRROFPFO.....",
-	".....OFPFOHHHHHOFPFO.....",
+	".........................",
+	".........................",
+	"........O.......O........",
+	".......OFO.....OFO.......",
+	"......OFFFO...OFFFO......",
+	".....OFPPPFO.OFPPPFO.....",
 	".....OFFFFFFFFFFFFFO.....",
 	".....OFFFFFFFFFFFFFO.....",
 	".....OFFFFFFFFFFFFFO.....",
@@ -41,12 +41,12 @@ static const char *const SPRITE_FRONT[SPRITE_SIZE] = {
 static const char *const SPRITE_BACK[SPRITE_SIZE] = {
 	".........................",
 	".........................",
-	"......OFO.......OFO......",
-	"......OFO.OOOOO.OFO......",
-	"......OFOOHHHHHOOFO......",
-	"......OFOOHHHHHOOFO......",
-	".....OFPFORRRRROFPFO.....",
-	".....OFPFOHHHHHOFPFO.....",
+	".........................",
+	".........................",
+	"........O.......O........",
+	".......OFO.....OFO.......",
+	"......OFFFO...OFFFO......",
+	".....OFPPPFO.OFPPPFO.....",
 	".....OFFFFFFFFFFFFFO.....",
 	".....OFFFFFFFFFFFFFO.....",
 	".....OFFFFFFFFFFFFFO.....",
@@ -70,12 +70,12 @@ static const char *const SPRITE_BACK[SPRITE_SIZE] = {
 static const char *const SPRITE_SIDE[SPRITE_SIZE] = {
 	".........................",
 	".........................",
-	"................OFO......",
-	"..........OOOOO.OFO......",
-	".........OHHHHHOOFO......",
-	".........OHHHHHOOFO......",
-	".........ORRRRROFPFO.....",
-	".........OHHHHHOFPFO.....",
+	".........................",
+	".........................",
+	"..............O..........",
+	".............OFO.........",
+	"............OFFFO........",
+	"...........OFPPPFO.......",
 	".....OFFFFFFFFFFFFFO.....",
 	".....OFFFFFFFFFFFFFO.....",
 	".....OFFFFFFFFFFFFFO.....",
