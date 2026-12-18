@@ -234,7 +234,7 @@ static void draw_panel(const GameState *state)
 	snprintf(buf, sizeof(buf), "%d × %d", COLS, ROWS);
 	draw_panel_item(tx, 252, "地图大小", buf, 38);
 
-	snprintf(buf, sizeof(buf), "(%d, %d)", state->player_col + 1, state->player_row + 1);
+	snprintf(buf, sizeof(buf), "(%d, %d)", state->player_col, state->player_row);
 	draw_panel_item(tx, 412, "当前坐标", buf, 38);
 }
 
