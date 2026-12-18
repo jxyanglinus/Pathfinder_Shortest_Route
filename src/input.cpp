@@ -4,9 +4,13 @@
 
 #include "game.h"
 #include "input.h"
+#include "render.h"
 
 /* 记录上一帧各键是否按下，用于在轮询中检测“刚按下”的边沿 */
 static unsigned char s_key_prev[256];
+
+/* 记录鼠标左键按下时命中的按钮，用于抬起时判断是否仍在同一按钮上 */
+static int s_mouse_pressed = -1;
 
 static int poll_key_edge(int vk, int foreground)
 {
@@ -88,6 +92,14 @@ static void handle_playing(GameState *state, int vk)
 	}
 }
 
+static void confirm_choice(GameState *state)
+{
+	if (state->choice == CHOICE_EXIT)
+		state->quit = 1;
+	else
+		game_reset(state);
+}
+
 static void handle_cleared(GameState *state, int vk)
 {
 	switch (vk) {
@@ -104,13 +116,39 @@ static void handle_cleared(GameState *state, int vk)
 		state->choice = CHOICE_RESTART;
 		break;
 	case VK_RETURN:
-		if (state->choice == CHOICE_EXIT)
-			state->quit = 1;
-		else
-			game_reset(state);
+		confirm_choice(state);
 		break;
 	default:
 		break;
+	}
+}
+
+/* 结算框的鼠标交互：悬停即选中，左键按下并在同一按钮上抬起时触发 */
+static void handle_mouse(GameState *state, const ExMessage *msg)
+{
+	int hit;
+
+	if (state->phase != PHASE_CLEARED) {
+		s_mouse_pressed = -1;
+		return;
+	}
+
+	if (msg->message == WM_MOUSEMOVE) {
+		hit = dialog_hit_button(msg->x, msg->y);
+		if (hit >= 0)
+			state->choice = hit;
+	} else if (msg->message == WM_LBUTTONDOWN) {
+		hit = dialog_hit_button(msg->x, msg->y);
+		s_mouse_pressed = hit;
+		if (hit >= 0)
+			state->choice = hit;
+	} else if (msg->message == WM_LBUTTONUP) {
+		hit = dialog_hit_button(msg->x, msg->y);
+		if (s_mouse_pressed >= 0 && hit == s_mouse_pressed) {
+			state->choice = hit;
+			confirm_choice(state);
+		}
+		s_mouse_pressed = -1;
 	}
 }
 
@@ -128,9 +166,12 @@ void input_handle(GameState *state)
 	int foreground;
 	int i;
 
-	/* 仍然抽取消息，保证 EasyX 窗口的消息队列正常流转 */
-	while (peekmessage(&msg, EX_KEY))
-		;
+	/* 抽取消息，保证 EasyX 窗口的消息队列正常流转，同时处理结算框的鼠标交互 */
+	while (peekmessage(&msg, EX_MOUSE | EX_KEY))
+		handle_mouse(state, &msg);
+
+	if (state->phase != PHASE_CLEARED)
+		s_mouse_pressed = -1;
 
 	foreground = (GetForegroundWindow() == GetHWnd());
 

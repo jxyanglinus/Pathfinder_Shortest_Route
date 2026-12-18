@@ -337,6 +337,50 @@ static void draw_button(int x, int y, int w, int h, const char *label, int selec
 	outtextxy(x + (w - textwidth(label)) / 2, y + (h - textheight(label)) / 2, label);
 }
 
+/* 结算框与按钮的布局，绘制与鼠标命中检测共用，保证坐标一致 */
+typedef struct {
+	int left;
+	int top;
+	int w;
+	int h;
+	int btn_x[2];
+	int btn_y;
+	int btn_w;
+	int btn_h;
+} DialogLayout;
+
+static void dialog_layout(DialogLayout *dl)
+{
+	int cx = WIN_W / 2;
+	int cy = WIN_H / 2;
+	int gap = 32;
+
+	dl->w = 560;
+	dl->h = 300;
+	dl->left = cx - dl->w / 2;
+	dl->top = cy - dl->h / 2;
+	dl->btn_w = 190;
+	dl->btn_h = 58;
+	dl->btn_y = dl->top + dl->h - 96;
+	dl->btn_x[CHOICE_EXIT] = cx - gap / 2 - dl->btn_w;
+	dl->btn_x[CHOICE_RESTART] = cx + gap / 2;
+}
+
+int dialog_hit_button(int mx, int my)
+{
+	DialogLayout dl;
+	int i;
+
+	dialog_layout(&dl);
+	for (i = 0; i < 2; i++) {
+		if (mx >= dl.btn_x[i] && mx <= dl.btn_x[i] + dl.btn_w &&
+			my >= dl.btn_y && my <= dl.btn_y + dl.btn_h)
+			return i;
+	}
+
+	return -1;
+}
+
 static void draw_cleared(const GameState *state)
 {
 	char buf[64];
@@ -345,32 +389,24 @@ static void draw_cleared(const GameState *state)
 	int w1, w2;
 	int text_gap = 44;
 	int cx = WIN_W / 2;
-	int cy = WIN_H / 2;
-	int w = 560;
-	int h = 300;
-	int left = cx - w / 2;
-	int top = cy - h / 2;
-	int bw = 190;
-	int bh = 58;
-	int gap = 32;
-	int by = top + h - 96;
-	int bx_exit = cx - gap / 2 - bw;
-	int bx_restart = cx + gap / 2;
+	DialogLayout dl;
+
+	dialog_layout(&dl);
 
 	dim_screen(0, 0, WIN_W, WIN_H);
 
 	setfillcolor(RGB(10, 11, 15));
-	solidrectangle(left + 8, top + 10, left + w + 8, top + h + 10);
+	solidrectangle(dl.left + 8, dl.top + 10, dl.left + dl.w + 8, dl.top + dl.h + 10);
 
 	setfillcolor(RGB(30, 33, 42));
-	solidrectangle(left, top, left + w, top + h);
+	solidrectangle(dl.left, dl.top, dl.left + dl.w, dl.top + dl.h);
 
 	setfillcolor(COL_END);
-	solidrectangle(left + 20, top + 2, left + w - 20, top + 5);
+	solidrectangle(dl.left + 20, dl.top + 2, dl.left + dl.w - 20, dl.top + 5);
 
 	ui_font(34, FW_BOLD);
 	settextcolor(COL_TEXT);
-	text_center(cx, top + 44, "恭喜你到达终点！");
+	text_center(cx, dl.top + 44, "恭喜你到达终点！");
 
 	snprintf(buf, sizeof(buf), "步数：%d", state->steps);
 	snprintf(buf2, sizeof(buf2), "金币：%d / %d",
@@ -380,11 +416,13 @@ static void draw_cleared(const GameState *state)
 	w1 = textwidth(buf);
 	w2 = textwidth(buf2);
 	x = cx - (w1 + text_gap + w2) / 2;
-	outtextxy(x, top + 104, buf);
-	outtextxy(x + w1 + text_gap, top + 104, buf2);
+	outtextxy(x, dl.top + 104, buf);
+	outtextxy(x + w1 + text_gap, dl.top + 104, buf2);
 
-	draw_button(bx_exit, by, bw, bh, "结束游戏", state->choice == CHOICE_EXIT);
-	draw_button(bx_restart, by, bw, bh, "重新开始", state->choice == CHOICE_RESTART);
+	draw_button(dl.btn_x[CHOICE_EXIT], dl.btn_y, dl.btn_w, dl.btn_h,
+		"结束游戏", state->choice == CHOICE_EXIT);
+	draw_button(dl.btn_x[CHOICE_RESTART], dl.btn_y, dl.btn_w, dl.btn_h,
+		"重新开始", state->choice == CHOICE_RESTART);
 }
 
 static void draw_fatal(const GameState *state)
