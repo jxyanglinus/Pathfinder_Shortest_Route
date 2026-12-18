@@ -79,13 +79,20 @@ static void draw_coin(int cx, int cy, int radius)
 	outtextxy(cx - textwidth("$") / 2, cy - textheight("$") / 2, "$");
 }
 
-/* 用 GDI 把美刀符号水平镜像绘制到金币背面，背景填充为币面颜色 */
-static void draw_dollar_mirrored(int cx, int cy, int height, COLORREF fg, COLORREF bg)
+/* 把美刀符号水平镜像绘制到金币背面：先画到品红底色的临时位图，再翻转，
+   最后用 TransparentBlt 去掉底色，不遮挡币面与高光环 */
+static void draw_dollar_mirrored(int cx, int cy, int height, COLORREF fg)
 {
+	const COLORREF key = RGB(255, 0, 255);
 	HDC screen = GetImageHDC(NULL);
-	HDC mem;
-	HBITMAP bmp;
-	HGDIOBJ old_bmp, old_font;
+	HDC mem_src;
+	HDC mem_flip;
+	HBITMAP src_bmp;
+	HBITMAP flip_bmp;
+	HGDIOBJ old_src;
+	HGDIOBJ old_flip;
+	HGDIOBJ old_font_src;
+	HGDIOBJ old_font_flip;
 	HFONT font;
 	LOGFONT lf;
 	SIZE sz;
@@ -106,46 +113,75 @@ static void draw_dollar_mirrored(int cx, int cy, int height, COLORREF fg, COLORR
 	if (font == NULL)
 		return;
 
-	mem = CreateCompatibleDC(screen);
-	if (mem == NULL) {
+	mem_src = CreateCompatibleDC(screen);
+	mem_flip = CreateCompatibleDC(screen);
+	if (mem_src == NULL || mem_flip == NULL) {
+		if (mem_src != NULL)
+			DeleteDC(mem_src);
+		if (mem_flip != NULL)
+			DeleteDC(mem_flip);
 		DeleteObject(font);
 		return;
 	}
 
-	old_font = SelectObject(mem, font);
-	GetTextExtentPoint32A(mem, "$", 1, &sz);
+	old_font_src = SelectObject(mem_src, font);
+	GetTextExtentPoint32A(mem_src, "$", 1, &sz);
 	tw = sz.cx + 4;
 	th = sz.cy + 4;
 
-	bmp = CreateCompatibleBitmap(screen, tw, th);
-	if (bmp == NULL) {
-		SelectObject(mem, old_font);
+	src_bmp = CreateCompatibleBitmap(screen, tw, th);
+	if (src_bmp == NULL) {
+		SelectObject(mem_src, old_font_src);
 		DeleteObject(font);
-		DeleteDC(mem);
+		DeleteDC(mem_src);
+		DeleteDC(mem_flip);
 		return;
 	}
-	old_bmp = SelectObject(mem, bmp);
+	old_src = SelectObject(mem_src, src_bmp);
 
 	rc.left = 0;
 	rc.top = 0;
 	rc.right = tw;
 	rc.bottom = th;
-	brush = CreateSolidBrush(bg);
-	FillRect(mem, &rc, brush);
+	brush = CreateSolidBrush(key);
+	FillRect(mem_src, &rc, brush);
 	DeleteObject(brush);
+	SetBkMode(mem_src, TRANSPARENT);
+	SetTextColor(mem_src, fg);
+	TextOutA(mem_src, 2, 2, "$", 1);
 
-	SetBkMode(mem, TRANSPARENT);
-	SetTextColor(mem, fg);
-	TextOutA(mem, 2, 2, "$", 1);
+	flip_bmp = CreateCompatibleBitmap(screen, tw, th);
+	if (flip_bmp == NULL) {
+		SelectObject(mem_src, old_src);
+		DeleteObject(src_bmp);
+		SelectObject(mem_src, old_font_src);
+		DeleteObject(font);
+		DeleteDC(mem_src);
+		DeleteDC(mem_flip);
+		return;
+	}
+	old_flip = SelectObject(mem_flip, flip_bmp);
+	old_font_flip = SelectObject(mem_flip, font);
+	SetBkMode(mem_flip, TRANSPARENT);
+	/* 先铺满透明色，避免镜像翻转时留下未覆盖的边缘像素 */
+	brush = CreateSolidBrush(key);
+	FillRect(mem_flip, &rc, brush);
+	DeleteObject(brush);
+	/* 负宽度把字形水平镜像到翻转位图 */
+	StretchBlt(mem_flip, tw, 0, -tw, th, mem_src, 0, 0, tw, th, SRCCOPY);
 
-	/* 负宽度实现水平镜像，使背面符号与正面方向相反 */
-	StretchBlt(screen, cx + tw / 2, cy - th / 2, -tw, th, mem, 0, 0, tw, th, SRCCOPY);
+	TransparentBlt(screen, cx - tw / 2, cy - th / 2, tw, th,
+		mem_flip, 0, 0, tw, th, key);
 
-	SelectObject(mem, old_bmp);
-	DeleteObject(bmp);
-	SelectObject(mem, old_font);
+	SelectObject(mem_flip, old_flip);
+	SelectObject(mem_flip, old_font_flip);
+	SelectObject(mem_src, old_src);
+	SelectObject(mem_src, old_font_src);
+	DeleteObject(flip_bmp);
+	DeleteObject(src_bmp);
 	DeleteObject(font);
-	DeleteDC(mem);
+	DeleteDC(mem_flip);
+	DeleteDC(mem_src);
 }
 
 /* 地图上的金币：绕竖直轴做立体翻转。angle 增大时左缘先转向观察者，
@@ -174,11 +210,15 @@ static void draw_coin_spin(int cx, int cy, int radius, double angle)
 	setlinestyle(PS_SOLID, 2);
 	setfillcolor(COL_COIN_LO);
 	setlinecolor(COL_COIN_LO);
-	solidellipse(back_x - w, cy - radius, back_x + w, cy + radius);
-	if (face_x > back_x)
-		solidrectangle(back_x, cy - radius, face_x, cy + radius);
-	else if (face_x < back_x)
-		solidrectangle(face_x, cy - radius, back_x, cy + radius);
+	/* 沿前后两面的偏移方向连续叠放椭圆，形成贴合币面轮廓的厚度侧边 */
+	if (face_x == back_x) {
+		solidellipse(back_x - w, cy - radius, back_x + w, cy + radius);
+	} else {
+		int step = (face_x > back_x) ? 1 : -1;
+		int x;
+		for (x = back_x; x != face_x + step; x += step)
+			solidellipse(x - w, cy - radius, x + w, cy + radius);
+	}
 
 	/* 可见面：背面比正面略暗，翻转时呈现明暗变化 */
 	face_t = ac * (c >= 0 ? 1.0 : 0.85);
@@ -199,14 +239,13 @@ static void draw_coin_spin(int cx, int cy, int radius, double angle)
 	   背面朝向观察者时符号水平镜像，呈现翻转后的样子 */
 	if (w >= radius * 0.45) {
 		COLORREF text_color = mix_color(COL_COIN, COL_COIN_TEXT, face_t);
-		COLORREF face_color = mix_color(COL_COIN_BACK, COL_COIN, face_t);
 
 		if (c >= 0) {
 			ui_font(radius * 3 / 2, FW_BOLD);
 			settextcolor(text_color);
 			outtextxy(face_x - textwidth("$") / 2, cy - textheight("$") / 2, "$");
 		} else {
-			draw_dollar_mirrored(face_x, cy, radius * 3 / 2, text_color, face_color);
+			draw_dollar_mirrored(face_x, cy, radius * 3 / 2, text_color);
 		}
 	}
 }
