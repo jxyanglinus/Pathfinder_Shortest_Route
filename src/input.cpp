@@ -88,6 +88,7 @@ void game_reset(GameState *state)
 	state->gray_trans = GRAY_TRANS_NONE;
 	state->gray_trans_start = 0;
 	state->gray_trans_from = 0.0;
+	state->move_anim_start = 0;
 
 	s_mouse_pressed = -1;
 	s_slot_pressed = -1;
@@ -130,6 +131,7 @@ static void try_move(GameState *state, int dc, int dr)
 	state->player_col = nc;
 	state->player_row = nr;
 	state->steps++;
+	state->move_anim_start = GetTickCount();
 
 	collect_coin_at(state, nc, nr);
 
@@ -226,6 +228,7 @@ static void do_portal(GameState *state, int c, int r)
 	state->player_col = c;
 	state->player_row = r;
 	state->steps++;
+	state->move_anim_start = GetTickCount();
 
 	collect_coin_at(state, c, r);
 

@@ -103,6 +103,7 @@ typedef struct {
 	int gray_trans;
 	unsigned long gray_trans_start;
 	double gray_trans_from;
+	unsigned long move_anim_start;
 } GameState;
 
 /* 镜头偏移：玩家所在格像素中心对齐窗口中心，地图世界坐标加偏移即屏幕坐标 */

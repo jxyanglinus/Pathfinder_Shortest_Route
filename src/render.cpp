@@ -577,18 +577,68 @@ static COLORREF sprite_color(char ch)
 	}
 }
 
-/* 把 25x25 的角色像素图按 4 倍放大绘制到网格上，先铺脚下阴影，朝右时水平镜像侧面图 */
+/* 绘制单个角色像素块：dx/dy 为屏幕像素偏移，朝右时水平镜像源坐标 */
+static void draw_sprite_pixel(int x0, int y0, int mirror, int sx, int sy, char ch, int dx, int dy)
+{
+	int px, py;
+
+	if (ch == '.')
+		return;
+
+	px = x0 + (mirror ? (SPRITE_SIZE - 1 - sx) : sx) * SPRITE_SCALE + dx;
+	py = y0 + sy * SPRITE_SCALE + dy;
+	setfillcolor(sprite_color(ch));
+	solidrectangle(px, py, px + SPRITE_SCALE - 1, py + SPRITE_SCALE - 1);
+}
+
+/* 把 25x25 的角色像素图按 4 倍放大绘制到网格上：
+   身体与阴影固定，头部独立做待机呼吸与移动点头；附带眨眼、耳朵抖动、侧面尾巴摆动与阴影呼吸 */
 static void draw_player(const GameState *state)
 {
 	const char *const *sprite;
 	int mirror = 0;
 	int x0 = state->player_col * CELL_SIZE + s_cam_x;
 	int y0 = state->player_row * CELL_SIZE + s_cam_y;
+	unsigned long now = GetTickCount();
+	int anim = (state->phase == PHASE_PLAYING && !state->backpack_open && !state->portal_targeting);
+	double breath = 0.0;
+	int head_dy = 0;
+	int ear_dx = 0;
+	int tail_dx = 0;
+	int blinking = 0;
+	int shadow_w = 36;
+	int shadow_h = 9;
 	int y, x;
 
+	if (anim) {
+		double phase = (double)(now % 2000) / 2000.0;
+		unsigned long ear_phase = (now + 900) % 2800;
+		unsigned long move_elapsed;
+
+		breath = sin(2.0 * COIN_PI * phase);
+		head_dy = (int)(breath * 2.0 + (breath >= 0 ? 0.5 : -0.5));
+		shadow_w = 36 + (int)(breath * 2.0 + (breath >= 0 ? 0.5 : -0.5));
+		shadow_h = 9 + (int)(breath + (breath >= 0 ? 0.5 : -0.5));
+
+		if (ear_phase < 90 || (ear_phase >= 150 && ear_phase < 240))
+			ear_dx = 1;
+		if (breath > 0.25)
+			tail_dx = 1;
+		if (((now + 1700) % 4200) < 120)
+			blinking = 1;
+
+		if (state->move_anim_start != 0) {
+			move_elapsed = now - state->move_anim_start;
+			if (move_elapsed < 180) {
+				double nt = (double)move_elapsed / 180.0;
+				head_dy += (int)(sin(COIN_PI * nt) * 4.0 + 0.5);
+			}
+		}
+	}
+
 	setfillcolor(COL_GROUND_SHADOW);
-	solidellipse(WIN_W / 2 - 36, WIN_H / 2 + 30,
-		WIN_W / 2 + 36, WIN_H / 2 + 48);
+	solidellipse(WIN_W / 2 - shadow_w, WIN_H / 2 + 39 - shadow_h,
+		WIN_W / 2 + shadow_w, WIN_H / 2 + 39 + shadow_h);
 
 	if (state->facing == FACE_UP) {
 		sprite = SPRITE_BACK;
@@ -599,17 +649,61 @@ static void draw_player(const GameState *state)
 		sprite = SPRITE_FRONT;
 	}
 
-	for (y = 0; y < SPRITE_SIZE; y++) {
+	/* 身体行（第 18 行起）固定不动；侧面尾巴随呼吸向外摆动 1 像素 */
+	for (y = 18; y < SPRITE_SIZE; y++) {
 		for (x = 0; x < SPRITE_SIZE; x++) {
-			char ch = sprite[y][mirror ? (SPRITE_SIZE - 1 - x) : x];
-			int px = x0 + x * SPRITE_SCALE;
-			int py = y0 + y * SPRITE_SCALE;
+			char ch = sprite[y][x];
+			int dx = 0;
 
 			if (ch == '.')
 				continue;
 
-			setfillcolor(sprite_color(ch));
-			solidrectangle(px, py, px + SPRITE_SCALE - 1, py + SPRITE_SCALE - 1);
+			if (sprite == SPRITE_SIDE && y >= 20 && x >= 17 && tail_dx) {
+				dx = mirror ? -1 : 1;
+				draw_sprite_pixel(x0, y0, mirror, x, y, ch, dx, 0);
+			} else {
+				draw_sprite_pixel(x0, y0, mirror, x, y, ch, 0, 0);
+			}
+		}
+	}
+
+	/* 尾巴外摆时，在原尾根处补 1 像素描边衔接，避免露出缝隙 */
+	if (sprite == SPRITE_SIDE && tail_dx) {
+		int base_px = x0 + (mirror ? (SPRITE_SIZE - 1 - 17) : 17) * SPRITE_SCALE;
+		int gap_x = mirror ? base_px + SPRITE_SCALE - 1 : base_px;
+
+		setfillcolor(sprite_color('O'));
+		solidrectangle(gap_x, y0 + 20 * SPRITE_SCALE, gap_x, y0 + 22 * SPRITE_SCALE + SPRITE_SCALE - 1);
+	}
+
+	/* 固定颈部衔接行（围巾），头部上移时填补与身体之间的空隙 */
+	for (x = 0; x < SPRITE_SIZE; x++)
+		draw_sprite_pixel(x0, y0, mirror, x, 17, sprite[17][x], 0, 0);
+
+	/* 头部行（0～17）随呼吸与点头上下偏移；耳朵行可横向抖动；眨眼时覆盖眼睛行 */
+	for (y = 0; y < 18; y++) {
+		for (x = 0; x < SPRITE_SIZE; x++) {
+			char ch = sprite[y][x];
+			int dx = 0;
+
+			if (ch == '.')
+				continue;
+
+			if (blinking) {
+				if (sprite == SPRITE_FRONT && y >= 11 && y <= 13) {
+					if (x >= 8 && x <= 10)
+						ch = (y == 12 && x <= 9) ? 'E' : 'F';
+					else if (x >= 14 && x <= 16)
+						ch = (y == 12 && x >= 15) ? 'E' : 'F';
+				} else if (sprite == SPRITE_SIDE && y >= 11 && y <= 13 && x >= 9 && x <= 10) {
+					ch = (y == 12) ? 'E' : 'F';
+				}
+			}
+
+			if (ear_dx && y >= 4 && y <= 7)
+				dx = mirror ? -ear_dx : ear_dx;
+
+			draw_sprite_pixel(x0, y0, mirror, x, y, ch, dx, head_dy);
 		}
 	}
 }
