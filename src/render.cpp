@@ -20,6 +20,7 @@
 #define COL_WALL_SHADOW RGB(32, 34, 39)
 #define COL_START       RGB(74, 134, 188)
 #define COL_END         RGB(216, 174, 80)
+#define COL_END_MARKER  RGB(214, 82, 82)
 #define COL_TEXT        RGB(214, 220, 232)
 #define COL_TEXT_DIM    RGB(130, 138, 156)
 #define COL_ACCENT      RGB(96, 206, 255)
@@ -88,32 +89,29 @@ static void draw_wall(int c, int r)
 	solidrectangle(x2 - 3, y, x2, y2);
 }
 
-static void draw_start_marker(const GameState *state)
+/* 格子内的空心方框标记，起点与终点共用同一造型 */
+static void draw_cell_box(int col, int row, COLORREF color)
 {
-	int x = state->map.start_col * CELL_SIZE;
-	int y = state->map.start_row * CELL_SIZE;
+	int x = col * CELL_SIZE;
+	int y = row * CELL_SIZE;
 	int x2 = x + CELL_SIZE - 1;
 	int y2 = y + CELL_SIZE - 1;
 
-	setfillcolor(COL_START);
+	setfillcolor(color);
 	solidrectangle(x + 4, y + 4, x2 - 4, y + 7);
 	solidrectangle(x + 4, y2 - 7, x2 - 4, y2 - 4);
 	solidrectangle(x + 4, y + 4, x + 7, y2 - 4);
 	solidrectangle(x2 - 7, y + 4, x2 - 4, y2 - 4);
 }
 
+static void draw_start_marker(const GameState *state)
+{
+	draw_cell_box(state->map.start_col, state->map.start_row, COL_START);
+}
+
 static void draw_end_marker(const GameState *state)
 {
-	static const int half_w[7] = { 4, 8, 12, 14, 12, 8, 4 };
-	int cx = state->map.end_col * CELL_SIZE + CELL_SIZE / 2;
-	int cy = state->map.end_row * CELL_SIZE + CELL_SIZE / 2;
-	int i;
-
-	setfillcolor(COL_END);
-	for (i = 0; i < 7; i++) {
-		int top = cy - 14 + i * 4;
-		solidrectangle(cx - half_w[i], top, cx + half_w[i], top + 3);
-	}
+	draw_cell_box(state->map.end_col, state->map.end_row, COL_END_MARKER);
 }
 
 static void draw_map(const GameState *state)
