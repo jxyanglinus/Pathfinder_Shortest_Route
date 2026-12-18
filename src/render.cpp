@@ -892,7 +892,9 @@ static void draw_tooltip(const GameState *state)
 	}
 }
 
-/* 把以屏幕中心为圆心、当前半径内的画面转为黑白，圆外保持彩色 */
+/* 把以屏幕中心为圆心、当前半径内的画面转为黑白，圆周外围叠一圈黑边，黑边外保持彩色 */
+#define GRAY_EDGE_RING 6.0
+
 static void apply_gray_circle(double radius)
 {
 	HDC hdc;
@@ -908,6 +910,8 @@ static void apply_gray_circle(double radius)
 	int min_x, max_x, min_y, max_y;
 	int x, y;
 	double r2 = radius * radius;
+	double r_outer = radius + GRAY_EDGE_RING;
+	double r_outer2 = r_outer * r_outer;
 
 	if (radius <= 0.0)
 		return;
@@ -940,7 +944,7 @@ static void apply_gray_circle(double radius)
 	BitBlt(mem, 0, 0, WIN_W, WIN_H, hdc, 0, 0, SRCCOPY);
 	GdiFlush();
 
-	bound = (int)ceil(radius);
+	bound = (int)ceil(r_outer);
 	min_x = cx - bound;
 	max_x = cx + bound;
 	min_y = cy - bound;
@@ -962,13 +966,19 @@ static void apply_gray_circle(double radius)
 
 		for (x = min_x; x <= max_x; x++) {
 			double dx = x - cx;
+			double d2 = dx * dx + dy2;
 			DWORD p;
 			int r, g, b, gray;
 
-			if (dx * dx + dy2 > r2)
+			if (d2 > r_outer2)
 				continue;
 
 			p = row[x];
+			if (d2 > r2) {
+				row[x] = p & 0xFF000000;
+				continue;
+			}
+
 			b = (int)(p & 0xFF);
 			g = (int)((p >> 8) & 0xFF);
 			r = (int)((p >> 16) & 0xFF);

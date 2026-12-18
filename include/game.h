@@ -17,8 +17,8 @@
 /* 黑白同心圆过渡：圆心为屏幕中心，从圆环外缘扩散到覆盖窗口四角 */
 #define GRAY_RING_RADIUS 73.0
 #define GRAY_MAX_RADIUS  722.0
-#define GRAY_OPEN_MS     320
-#define GRAY_CLOSE_MS    260
+#define GRAY_OPEN_MS     1000
+#define GRAY_CLOSE_MS    500
 
 /* 地图文件中的网格字符 */
 #define TILE_EMPTY  '0'
