@@ -3,6 +3,7 @@
 #include <stdio.h>
 
 #include "game.h"
+#include "map.h"
 #include "input.h"
 #include "render.h"
 
@@ -32,6 +33,18 @@ static int poll_key_edge(int vk, int foreground)
 	return edge;
 }
 
+/* 菜单界面轮询游玩按键只为更新按下状态，避免切回游玩时残留边沿触发移动或拾取 */
+static void poll_play_keys_inactive(int foreground)
+{
+	static const int keys[9] = {
+		'W', VK_UP, 'S', VK_DOWN, 'A', VK_LEFT, 'D', VK_RIGHT, 'F'
+	};
+	int i;
+
+	for (i = 0; i < 9; i++)
+		poll_key_edge(keys[i], foreground);
+}
+
 static void get_mouse_pos(int *mx, int *my)
 {
 	POINT pt;
@@ -42,6 +55,15 @@ static void get_mouse_pos(int *mx, int *my)
 	ScreenToClient(GetHWnd(), &pt);
 	*mx = (int)pt.x;
 	*my = (int)pt.y;
+}
+
+static void reset_pointer_state(void)
+{
+	s_mouse_pressed = -1;
+	s_slot_pressed = -1;
+	s_discard_pressed = -1;
+	s_target_pressed_col = -1;
+	s_target_pressed_row = -1;
 }
 
 static void start_gray_open(GameState *state, double from)
@@ -89,13 +111,112 @@ void game_reset(GameState *state)
 	state->gray_trans_start = 0;
 	state->gray_trans_from = 0.0;
 	state->move_anim_start = 0;
+	state->pause_choice = PAUSE_RESUME;
+	state->pause_tick = 0;
 
-	s_mouse_pressed = -1;
-	s_slot_pressed = -1;
-	s_discard_pressed = -1;
-	s_target_pressed_col = -1;
-	s_target_pressed_row = -1;
+	reset_pointer_state();
 	s_tab_locked = 0;
+}
+
+static int default_select_choice(const GameState *state)
+{
+	int i;
+
+	for (i = 0; i < state->level_count; i++) {
+		if (state->levels[i].unlocked && !state->levels[i].cleared)
+			return i;
+	}
+	for (i = 0; i < state->level_count; i++) {
+		if (state->levels[i].unlocked)
+			return i;
+	}
+	return 0;
+}
+
+static void clear_session_flags(GameState *state)
+{
+	state->backpack_open = 0;
+	state->selected_slot = -1;
+	state->portal_targeting = 0;
+	state->portal_pending_slot = -1;
+	state->portal_hover_col = -1;
+	state->portal_hover_row = -1;
+	state->gray_trans = GRAY_TRANS_NONE;
+	state->gray_trans_start = 0;
+	state->gray_trans_from = 0.0;
+	s_tab_locked = 0;
+}
+
+static void switch_screen(GameState *state, AppScreen screen)
+{
+	state->screen = screen;
+	reset_pointer_state();
+	clear_session_flags(state);
+}
+
+static void go_splash(GameState *state)
+{
+	switch_screen(state, SCREEN_SPLASH);
+	state->phase = PHASE_PLAYING;
+	state->splash_choice = SPLASH_START;
+}
+
+static void go_level_select(GameState *state)
+{
+	switch_screen(state, SCREEN_LEVEL_SELECT);
+	state->phase = PHASE_PLAYING;
+	state->select_choice = default_select_choice(state);
+}
+
+static void enter_level(GameState *state, int index)
+{
+	if (index < 0 || index >= state->level_count)
+		return;
+
+	state->current_level = index;
+	switch_screen(state, SCREEN_GAME);
+	state->map_status = map_load(&state->map, state->levels[index].map_path);
+	if (state->map_status != MAP_OK) {
+		state->fatal_from_select = 1;
+		state->phase = PHASE_FATAL;
+		return;
+	}
+
+	state->fatal_from_select = 0;
+	game_reset(state);
+}
+
+/* 到达终点：更新解锁与最佳成绩并立即写回存档 */
+static void on_level_cleared(GameState *state)
+{
+	LevelInfo *lv;
+	int next_exists;
+
+	state->phase = PHASE_CLEARED;
+	state->backpack_open = 0;
+	state->selected_slot = -1;
+	state->portal_targeting = 0;
+	state->portal_pending_slot = -1;
+	reset_pointer_state();
+
+	if (state->current_level >= 0 && state->current_level < state->level_count) {
+		lv = &state->levels[state->current_level];
+		if (!lv->cleared) {
+			lv->cleared = 1;
+			lv->best_steps = state->steps;
+			lv->best_coins = state->coins_collected;
+		} else {
+			if (state->steps < lv->best_steps)
+				lv->best_steps = state->steps;
+			if (state->coins_collected > lv->best_coins)
+				lv->best_coins = state->coins_collected;
+		}
+		levels_refresh_unlocks(state->levels, state->level_count);
+		save_write(state->levels, state->level_count);
+	}
+
+	next_exists = state->current_level + 1 < state->level_count;
+	state->choice = next_exists ? CHOICE_NEXT : CHOICE_RESTART;
 }
 
 static int find_empty_slot(const GameState *state)
@@ -135,12 +256,8 @@ static void try_move(GameState *state, int dc, int dr)
 
 	collect_coin_at(state, nc, nr);
 
-	if (state->map.tiles[nr][nc] == TILE_END) {
-		state->choice = CHOICE_RESTART;
-		state->phase = PHASE_CLEARED;
-		state->backpack_open = 0;
-		state->selected_slot = -1;
-	}
+	if (state->map.tiles[nr][nc] == TILE_END)
+		on_level_cleared(state);
 }
 
 static void try_pickup(GameState *state)
@@ -243,10 +360,8 @@ static void do_portal(GameState *state, int c, int r)
 	/* 传送成功后退出道具模式，复用同心圆收缩过渡恢复彩色 */
 	start_gray_close(state, GRAY_MAX_RADIUS);
 
-	if (state->map.tiles[r][c] == TILE_END) {
-		state->choice = CHOICE_RESTART;
-		state->phase = PHASE_CLEARED;
-	}
+	if (state->map.tiles[r][c] == TILE_END)
+		on_level_cleared(state);
 }
 
 static void cancel_portal(GameState *state)
@@ -302,34 +417,205 @@ static void handle_playing(GameState *state, int vk)
 	}
 }
 
-static void confirm_choice(GameState *state)
+static void open_pause(GameState *state)
 {
-	if (state->choice == CHOICE_EXIT)
-		state->quit = 1;
-	else
-		game_reset(state);
+	state->phase = PHASE_PAUSED;
+	state->pause_choice = PAUSE_RESUME;
+	state->pause_tick = GetTickCount();
+	state->backpack_open = 0;
+	state->selected_slot = -1;
+	s_mouse_pressed = -1;
+	s_slot_pressed = -1;
+	s_discard_pressed = -1;
 }
 
-static void handle_cleared(GameState *state, int vk)
+static int choice_enabled(const GameState *state, int c)
 {
-	switch (vk) {
-	case VK_LEFT:
-	case VK_UP:
-	case 'A':
-	case 'W':
-		state->choice = CHOICE_EXIT;
+	if (c == CHOICE_NEXT)
+		return state->current_level + 1 < state->level_count;
+	return c >= 0 && c < CHOICE_COUNT;
+}
+
+static int first_enabled_in_row(const GameState *state, int row)
+{
+	int c;
+
+	for (c = 0; c < 2; c++) {
+		int idx = row * 2 + c;
+
+		if (choice_enabled(state, idx))
+			return idx;
+	}
+	return (row == 0) ? CHOICE_RESTART : CHOICE_LEVEL_SELECT;
+}
+
+static void move_cleared_choice(GameState *state, int dc, int dr)
+{
+	int cur = state->choice;
+	int row, col, nr, nc, cand;
+
+	if (cur < 0 || cur >= CHOICE_COUNT)
+		cur = CHOICE_RESTART;
+
+	row = cur / 2;
+	col = cur % 2;
+	nr = row + dr;
+	nc = col + dc;
+	if (nr < 0)
+		nr = 0;
+	if (nr > 1)
+		nr = 1;
+	if (nc < 0)
+		nc = 0;
+	if (nc > 1)
+		nc = 1;
+
+	cand = nr * 2 + nc;
+	if (choice_enabled(state, cand))
+		state->choice = cand;
+	else if (dr != 0)
+		state->choice = first_enabled_in_row(state, nr);
+}
+
+static void confirm_cleared_choice(GameState *state)
+{
+	switch (state->choice) {
+	case CHOICE_NEXT:
+		if (state->current_level + 1 < state->level_count)
+			enter_level(state, state->current_level + 1);
 		break;
-	case VK_RIGHT:
-	case VK_DOWN:
-	case 'D':
-	case 'S':
-		state->choice = CHOICE_RESTART;
+	case CHOICE_RESTART:
+		game_reset(state);
 		break;
-	case VK_RETURN:
-		confirm_choice(state);
+	case CHOICE_LEVEL_SELECT:
+		go_level_select(state);
+		break;
+	case CHOICE_EXIT:
+		state->quit = 1;
 		break;
 	default:
 		break;
+	}
+}
+
+static void confirm_pause_choice(GameState *state)
+{
+	switch (state->pause_choice) {
+	case PAUSE_RESUME:
+		state->phase = PHASE_PLAYING;
+		break;
+	case PAUSE_RESTART:
+		game_reset(state);
+		break;
+	case PAUSE_LEVEL_SELECT:
+		go_level_select(state);
+		break;
+	case PAUSE_SPLASH:
+		go_splash(state);
+		break;
+	case PAUSE_EXIT:
+		state->quit = 1;
+		break;
+	default:
+		break;
+	}
+}
+
+/* 开屏界面的鼠标交互：悬停即选中，左键按下并在同一按钮上抬起时触发 */
+static void handle_splash_mouse(GameState *state, const ExMessage *msg)
+{
+	int hit;
+
+	if (msg->message != WM_MOUSEMOVE && msg->message != WM_LBUTTONDOWN &&
+		msg->message != WM_LBUTTONUP)
+		return;
+
+	hit = splash_hit_button(msg->x, msg->y);
+	if (msg->message == WM_MOUSEMOVE) {
+		if (hit >= 0)
+			state->splash_choice = hit;
+	} else if (msg->message == WM_LBUTTONDOWN) {
+		s_mouse_pressed = hit;
+		if (hit >= 0)
+			state->splash_choice = hit;
+	} else {
+		if (s_mouse_pressed >= 0 && hit == s_mouse_pressed) {
+			state->splash_choice = hit;
+			if (hit == SPLASH_START)
+				go_level_select(state);
+			else
+				state->quit = 1;
+		}
+		s_mouse_pressed = -1;
+	}
+}
+
+static int select_choice_usable(const GameState *state, int hit)
+{
+	if (hit < 0)
+		return 0;
+	if (hit == state->level_count)
+		return 1;
+	return hit < state->level_count && state->levels[hit].unlocked;
+}
+
+/* 关卡选择的鼠标交互：悬停已解锁卡片或返回按钮即选中，点击触发 */
+static void handle_select_mouse(GameState *state, const ExMessage *msg)
+{
+	int hit;
+
+	if (msg->message != WM_MOUSEMOVE && msg->message != WM_LBUTTONDOWN &&
+		msg->message != WM_LBUTTONUP)
+		return;
+
+	hit = level_select_hit(state, msg->x, msg->y);
+	if (msg->message == WM_MOUSEMOVE) {
+		if (select_choice_usable(state, hit))
+			state->select_choice = hit;
+	} else if (msg->message == WM_LBUTTONDOWN) {
+		s_mouse_pressed = hit;
+		if (select_choice_usable(state, hit))
+			state->select_choice = hit;
+	} else {
+		if (s_mouse_pressed >= 0 && hit == s_mouse_pressed &&
+			select_choice_usable(state, hit)) {
+			state->select_choice = hit;
+			if (hit == state->level_count)
+				go_splash(state);
+			else
+				enter_level(state, hit);
+		}
+		s_mouse_pressed = -1;
+	}
+}
+
+/* 局内菜单的鼠标交互：悬停即选中，左键按下并在同一按钮上抬起时触发 */
+static void handle_pause_mouse(GameState *state, const ExMessage *msg)
+{
+	int hit;
+
+	if (state->phase != PHASE_PAUSED) {
+		s_mouse_pressed = -1;
+		return;
+	}
+	if (msg->message != WM_MOUSEMOVE && msg->message != WM_LBUTTONDOWN &&
+		msg->message != WM_LBUTTONUP)
+		return;
+
+	hit = pause_hit_button(msg->x, msg->y);
+	if (msg->message == WM_MOUSEMOVE) {
+		if (hit >= 0)
+			state->pause_choice = hit;
+	} else if (msg->message == WM_LBUTTONDOWN) {
+		s_mouse_pressed = hit;
+		if (hit >= 0)
+			state->pause_choice = hit;
+	} else {
+		if (s_mouse_pressed >= 0 && hit == s_mouse_pressed) {
+			state->pause_choice = hit;
+			confirm_pause_choice(state);
+		}
+		s_mouse_pressed = -1;
 	}
 }
 
@@ -342,21 +628,22 @@ static void handle_mouse(GameState *state, const ExMessage *msg)
 		s_mouse_pressed = -1;
 		return;
 	}
+	if (msg->message != WM_MOUSEMOVE && msg->message != WM_LBUTTONDOWN &&
+		msg->message != WM_LBUTTONUP)
+		return;
 
+	hit = dialog_hit_button(state, msg->x, msg->y);
 	if (msg->message == WM_MOUSEMOVE) {
-		hit = dialog_hit_button(msg->x, msg->y);
 		if (hit >= 0)
 			state->choice = hit;
 	} else if (msg->message == WM_LBUTTONDOWN) {
-		hit = dialog_hit_button(msg->x, msg->y);
 		s_mouse_pressed = hit;
 		if (hit >= 0)
 			state->choice = hit;
-	} else if (msg->message == WM_LBUTTONUP) {
-		hit = dialog_hit_button(msg->x, msg->y);
+	} else {
 		if (s_mouse_pressed >= 0 && hit == s_mouse_pressed) {
 			state->choice = hit;
-			confirm_choice(state);
+			confirm_cleared_choice(state);
 		}
 		s_mouse_pressed = -1;
 	}
@@ -421,37 +708,164 @@ static void handle_play_mouse(GameState *state, const ExMessage *msg)
 	}
 }
 
+static void handle_splash_keys(GameState *state, int foreground)
+{
+	int up = poll_key_edge('W', foreground) | poll_key_edge(VK_UP, foreground);
+	int down = poll_key_edge('S', foreground) | poll_key_edge(VK_DOWN, foreground);
+	int enter = poll_key_edge(VK_RETURN, foreground);
+
+	(void)poll_key_edge(VK_ESCAPE, foreground);
+	poll_play_keys_inactive(foreground);
+
+	if (up || down)
+		state->splash_choice = (state->splash_choice == SPLASH_START) ? SPLASH_EXIT : SPLASH_START;
+	if (enter) {
+		if (state->splash_choice == SPLASH_START)
+			go_level_select(state);
+		else
+			state->quit = 1;
+	}
+}
+
+static void handle_select_keys(GameState *state, int foreground)
+{
+	int left = poll_key_edge('A', foreground) | poll_key_edge(VK_LEFT, foreground);
+	int right = poll_key_edge('D', foreground) | poll_key_edge(VK_RIGHT, foreground);
+	int up = poll_key_edge('W', foreground) | poll_key_edge(VK_UP, foreground);
+	int down = poll_key_edge('S', foreground) | poll_key_edge(VK_DOWN, foreground);
+	int enter = poll_key_edge(VK_RETURN, foreground);
+	int esc = poll_key_edge(VK_ESCAPE, foreground);
+	int cur = state->select_choice;
+	int n = state->level_count;
+	int i;
+
+	poll_play_keys_inactive(foreground);
+
+	if (esc) {
+		go_splash(state);
+		return;
+	}
+
+	if (left || right) {
+		int dir = right ? 1 : -1;
+
+		if (cur >= 0 && cur < n) {
+			for (i = cur + dir; i >= 0 && i < n; i += dir) {
+				if (state->levels[i].unlocked) {
+					state->select_choice = i;
+					break;
+				}
+			}
+		}
+		cur = state->select_choice;
+	}
+
+	if (down) {
+		if (cur < n) {
+			if (cur + LEVEL_CARD_COLS < n && state->levels[cur + LEVEL_CARD_COLS].unlocked)
+				state->select_choice = cur + LEVEL_CARD_COLS;
+			else
+				state->select_choice = n;
+		}
+	} else if (up) {
+		if (cur == n)
+			state->select_choice = default_select_choice(state);
+		else if (cur >= LEVEL_CARD_COLS && state->levels[cur - LEVEL_CARD_COLS].unlocked)
+			state->select_choice = cur - LEVEL_CARD_COLS;
+	}
+
+	if (enter) {
+		cur = state->select_choice;
+		if (cur == n)
+			go_splash(state);
+		else if (cur >= 0 && cur < n && state->levels[cur].unlocked)
+			enter_level(state, cur);
+	}
+}
+
+static void handle_pause_keys(GameState *state, int foreground)
+{
+	int up = poll_key_edge('W', foreground) | poll_key_edge(VK_UP, foreground);
+	int down = poll_key_edge('S', foreground) | poll_key_edge(VK_DOWN, foreground);
+	int enter = poll_key_edge(VK_RETURN, foreground);
+	int esc = poll_key_edge(VK_ESCAPE, foreground);
+
+	poll_play_keys_inactive(foreground);
+
+	if (up && state->pause_choice > 0)
+		state->pause_choice--;
+	if (down && state->pause_choice < PAUSE_COUNT - 1)
+		state->pause_choice++;
+	if (esc) {
+		state->phase = PHASE_PLAYING;
+		return;
+	}
+	if (enter)
+		confirm_pause_choice(state);
+}
+
+static void handle_cleared_keys(GameState *state, int foreground)
+{
+	int left = poll_key_edge('A', foreground) | poll_key_edge(VK_LEFT, foreground);
+	int right = poll_key_edge('D', foreground) | poll_key_edge(VK_RIGHT, foreground);
+	int up = poll_key_edge('W', foreground) | poll_key_edge(VK_UP, foreground);
+	int down = poll_key_edge('S', foreground) | poll_key_edge(VK_DOWN, foreground);
+	int enter = poll_key_edge(VK_RETURN, foreground);
+
+	/* 结算框不响应 Esc 关闭，仅轮询以保持按键状态同步 */
+	(void)poll_key_edge(VK_ESCAPE, foreground);
+	poll_play_keys_inactive(foreground);
+
+	if (left)
+		move_cleared_choice(state, -1, 0);
+	if (right)
+		move_cleared_choice(state, 1, 0);
+	if (up)
+		move_cleared_choice(state, 0, -1);
+	if (down)
+		move_cleared_choice(state, 0, 1);
+	if (enter)
+		confirm_cleared_choice(state);
+}
+
 void input_handle(GameState *state)
 {
-	static const int play_keys[8] = {
-		'W', VK_UP, 'S', VK_DOWN, 'A', VK_LEFT, 'D', VK_RIGHT
-	};
-	static const int clear_keys[9] = {
-		VK_LEFT, VK_UP, 'A', 'W',
-		VK_RIGHT, VK_DOWN, 'D', 'S',
-		VK_RETURN
-	};
 	ExMessage msg;
 	int foreground;
-	int i;
-	int mx, my;
 
 	/* 抽取消息，保证 EasyX 窗口的消息队列正常流转，同时处理鼠标交互 */
 	while (peekmessage(&msg, EX_MOUSE | EX_KEY)) {
-		if (state->phase == PHASE_CLEARED)
+		if (state->screen == SCREEN_SPLASH)
+			handle_splash_mouse(state, &msg);
+		else if (state->screen == SCREEN_LEVEL_SELECT)
+			handle_select_mouse(state, &msg);
+		else if (state->phase == PHASE_CLEARED)
 			handle_mouse(state, &msg);
+		else if (state->phase == PHASE_PAUSED)
+			handle_pause_mouse(state, &msg);
 		else if (state->phase == PHASE_PLAYING)
 			handle_play_mouse(state, &msg);
 	}
 
-	if (state->phase != PHASE_CLEARED)
+	if (state->screen == SCREEN_GAME &&
+		state->phase != PHASE_CLEARED && state->phase != PHASE_PAUSED)
 		s_mouse_pressed = -1;
 
 	foreground = (GetForegroundWindow() == GetHWnd());
 
-	if (state->phase == PHASE_PLAYING) {
+	if (state->screen == SCREEN_SPLASH) {
+		handle_splash_keys(state, foreground);
+	} else if (state->screen == SCREEN_LEVEL_SELECT) {
+		handle_select_keys(state, foreground);
+	} else if (state->phase == PHASE_PLAYING) {
+		static const int play_keys[8] = {
+			'W', VK_UP, 'S', VK_DOWN, 'A', VK_LEFT, 'D', VK_RIGHT
+		};
 		int tab_down = foreground && (GetAsyncKeyState(VK_TAB) & 0x8000) != 0;
+		int esc_edge = poll_key_edge(VK_ESCAPE, foreground);
 		int closing;
+		int i;
+		int mx, my;
 
 		if (state->gray_trans == GRAY_TRANS_CLOSING && !gray_transition_closing(state)) {
 			state->gray_trans = GRAY_TRANS_NONE;
@@ -492,6 +906,13 @@ void input_handle(GameState *state)
 			}
 		}
 
+		/* 圆环背包打开或黑白过渡进行中不打开局内菜单；传送选点的 Esc 由下方分支取消选点 */
+		if (!state->portal_targeting && esc_edge && !state->backpack_open &&
+			!closing && state->gray_trans == GRAY_TRANS_NONE) {
+			open_pause(state);
+			return;
+		}
+
 		get_mouse_pos(&mx, &my);
 
 		if (state->portal_targeting) {
@@ -517,7 +938,7 @@ void input_handle(GameState *state)
 				state->portal_hover_row = -1;
 			}
 
-			if (poll_key_edge(VK_ESCAPE, foreground))
+			if (esc_edge)
 				cancel_portal(state);
 		} else if (state->backpack_open) {
 			state->selected_slot = backpack_hit_slot(mx, my);
@@ -533,12 +954,15 @@ void input_handle(GameState *state)
 			}
 		}
 	} else if (state->phase == PHASE_CLEARED) {
-		for (i = 0; i < 9; i++) {
-			if (poll_key_edge(clear_keys[i], foreground))
-				handle_cleared(state, clear_keys[i]);
-		}
+		handle_cleared_keys(state, foreground);
+	} else if (state->phase == PHASE_PAUSED) {
+		handle_pause_keys(state, foreground);
 	} else if (state->phase == PHASE_FATAL) {
-		if (poll_key_edge(VK_RETURN, foreground))
-			state->quit = 1;
+		if (poll_key_edge(VK_RETURN, foreground)) {
+			if (state->fatal_from_select)
+				go_level_select(state);
+			else
+				state->quit = 1;
+		}
 	}
 }

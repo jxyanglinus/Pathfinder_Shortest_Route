@@ -37,11 +37,17 @@ int main(void)
 	ImmAssociateContext(GetHWnd(), NULL);
 
 	ZeroMemory(&state, sizeof(state));
-	state.map_status = map_load(&state.map);
-	if (state.map_status == MAP_OK) {
-		game_reset(&state);
+	state.level_list_status = levels_load(state.levels, &state.level_count);
+	if (state.level_list_status == LEVEL_LIST_OK) {
+		save_load(state.levels, state.level_count);
+		levels_refresh_unlocks(state.levels, state.level_count);
+		state.screen = SCREEN_SPLASH;
+		state.phase = PHASE_PLAYING;
+		state.splash_choice = SPLASH_START;
 	} else {
+		state.screen = SCREEN_GAME;
 		state.phase = PHASE_FATAL;
+		state.fatal_from_select = 0;
 	}
 
 	BeginBatchDraw();

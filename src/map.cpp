@@ -9,8 +9,8 @@
 #define MAX_LINES    64
 #define MAX_LINE_BUF 64
 
-/* 地图固定从可执行文件旁边的 maps/map.dat 读取，不依赖当前工作目录 */
-static void build_map_path(char *buf, int size)
+/* 把相对路径拼到可执行文件所在目录下，不依赖当前工作目录 */
+static void build_exe_path(char *buf, int size, const char *relative)
 {
 	char exe[MAX_PATH];
 	char *slash;
@@ -20,7 +20,7 @@ static void build_map_path(char *buf, int size)
 	if (slash != NULL)
 		*slash = '\0';
 
-	snprintf(buf, (size_t)size, "%s\\maps\\map.dat", exe);
+	snprintf(buf, (size_t)size, "%s\\%s", exe, relative);
 	buf[size - 1] = '\0';
 }
 
@@ -218,9 +218,10 @@ static int is_reachable(char tiles[ROWS][COLS], int sc, int sr, int ec, int er)
 	return 1;
 }
 
-MapStatus map_load(MapData *map)
+MapStatus map_load(MapData *map, const char *relative_path)
 {
 	char path[MAX_PATH];
+	char rel[MAX_PATH];
 	char *buf;
 	long size = 0;
 	char lines[MAX_LINES][MAX_LINE_BUF];
@@ -232,7 +233,9 @@ MapStatus map_load(MapData *map)
 	int sc = 0, sr = 0, ec = 0, er = 0;
 	int r, c;
 
-	build_map_path(path, MAX_PATH);
+	snprintf(rel, sizeof(rel), "maps\\%s", relative_path);
+	rel[sizeof(rel) - 1] = '\0';
+	build_exe_path(path, MAX_PATH, rel);
 	buf = read_whole_file(path, &size);
 	if (buf == NULL)
 		return MAP_ERR_MISSING;
@@ -288,4 +291,244 @@ MapStatus map_load(MapData *map)
 		}
 
 	return MAP_OK;
+}
+
+static char *trim_inplace(char *s)
+{
+	char *e;
+
+	while (*s == ' ' || *s == '\t')
+		s++;
+	e = s + strlen(s);
+	while (e > s && (e[-1] == ' ' || e[-1] == '\t'))
+		*--e = '\0';
+	return s;
+}
+
+/* 关卡名在文件中按 UTF-8 保存，运行时转为 ANSI（GBK）供 EasyX 文本输出使用 */
+static void utf8_to_acp(const char *src, char *dst, int dst_size)
+{
+	int wlen;
+	wchar_t *wbuf;
+	int n;
+
+	if (dst_size <= 0)
+		return;
+
+	wlen = MultiByteToWideChar(CP_UTF8, 0, src, -1, NULL, 0);
+	if (wlen > 0) {
+		wbuf = (wchar_t *)malloc((size_t)wlen * sizeof(wchar_t));
+		if (wbuf != NULL) {
+			if (MultiByteToWideChar(CP_UTF8, 0, src, -1, wbuf, wlen) > 0) {
+				n = WideCharToMultiByte(CP_ACP, 0, wbuf, -1, dst, dst_size, NULL, NULL);
+				if (n > 0) {
+					dst[dst_size - 1] = '\0';
+					free(wbuf);
+					return;
+				}
+			}
+			free(wbuf);
+		}
+	}
+
+	snprintf(dst, (size_t)dst_size, "%s", src);
+	dst[dst_size - 1] = '\0';
+}
+
+LevelListStatus levels_load(LevelInfo *levels, int *count)
+{
+	char path[MAX_PATH];
+	char *buf;
+	long size = 0;
+	long i = 0;
+	int n = 0;
+
+	*count = 0;
+	build_exe_path(path, MAX_PATH, "maps\\levels.txt");
+	buf = read_whole_file(path, &size);
+	if (buf == NULL)
+		return LEVEL_LIST_ERR_MISSING;
+
+	if (size >= 3 && (unsigned char)buf[0] == 0xEF &&
+		(unsigned char)buf[1] == 0xBB && (unsigned char)buf[2] == 0xBF)
+		i = 3;
+
+	while (i < size) {
+		char line[512];
+		int len = 0;
+		char *s;
+		char *p1, *p2;
+		char *fid, *fpath, *fname;
+		char *endp;
+		long id;
+		int k;
+
+		while (i < size && buf[i] != '\n') {
+			if (buf[i] != '\r' && len < (int)sizeof(line) - 1)
+				line[len++] = buf[i];
+			i++;
+		}
+		if (i < size && buf[i] == '\n')
+			i++;
+		line[len] = '\0';
+
+		s = trim_inplace(line);
+		if (*s == '\0' || *s == '#')
+			continue;
+
+		p1 = strchr(s, '|');
+		if (p1 == NULL) {
+			free(buf);
+			return LEVEL_LIST_ERR_FORMAT;
+		}
+		*p1 = '\0';
+		p2 = strchr(p1 + 1, '|');
+		if (p2 == NULL || strchr(p2 + 1, '|') != NULL) {
+			free(buf);
+			return LEVEL_LIST_ERR_FORMAT;
+		}
+		*p2 = '\0';
+
+		fid = trim_inplace(s);
+		fpath = trim_inplace(p1 + 1);
+		fname = trim_inplace(p2 + 1);
+
+		id = strtol(fid, &endp, 10);
+		if (endp == fid || *endp != '\0' || id <= 0 || id > 1000000) {
+			free(buf);
+			return LEVEL_LIST_ERR_FORMAT;
+		}
+		if (*fpath == '\0' || *fname == '\0' || n >= LEVEL_MAX) {
+			free(buf);
+			return LEVEL_LIST_ERR_FORMAT;
+		}
+		for (k = 0; k < n; k++) {
+			if (levels[k].id == (int)id) {
+				free(buf);
+				return LEVEL_LIST_ERR_FORMAT;
+			}
+		}
+
+		levels[n].id = (int)id;
+		snprintf(levels[n].map_path, sizeof(levels[n].map_path), "%s", fpath);
+		levels[n].map_path[sizeof(levels[n].map_path) - 1] = '\0';
+		utf8_to_acp(fname, levels[n].name, sizeof(levels[n].name));
+		levels[n].unlocked = 0;
+		levels[n].cleared = 0;
+		levels[n].best_steps = 0;
+		levels[n].best_coins = 0;
+		n++;
+	}
+	free(buf);
+
+	if (n == 0)
+		return LEVEL_LIST_ERR_FORMAT;
+
+	/* 按编号升序排列 */
+	for (i = 1; i < n; i++) {
+		LevelInfo tmp = levels[i];
+		int j = (int)i - 1;
+
+		while (j >= 0 && levels[j].id > tmp.id) {
+			levels[j + 1] = levels[j];
+			j--;
+		}
+		levels[j + 1] = tmp;
+	}
+
+	*count = n;
+	return LEVEL_LIST_OK;
+}
+
+void save_load(LevelInfo *levels, int count)
+{
+	char path[MAX_PATH];
+	char *buf;
+	long size = 0;
+	long i = 0;
+	int k;
+
+	build_exe_path(path, MAX_PATH, "save.txt");
+	buf = read_whole_file(path, &size);
+	if (buf == NULL)
+		return;
+
+	while (i < size) {
+		char line[256];
+		int len = 0;
+		const char *p;
+		char *endp;
+		long id, steps, coins;
+
+		while (i < size && buf[i] != '\n') {
+			if (buf[i] != '\r' && len < (int)sizeof(line) - 1)
+				line[len++] = buf[i];
+			i++;
+		}
+		if (i < size && buf[i] == '\n')
+			i++;
+		line[len] = '\0';
+
+		/* 逐项解析三个整数并拒绝多余内容，避免损坏行被部分采纳 */
+		p = line;
+		while (*p == ' ' || *p == '\t')
+			p++;
+		if (*p == '\0')
+			continue;
+		id = strtol(p, &endp, 10);
+		if (endp == p)
+			continue;
+		p = endp;
+		steps = strtol(p, &endp, 10);
+		if (endp == p)
+			continue;
+		p = endp;
+		coins = strtol(p, &endp, 10);
+		if (endp == p)
+			continue;
+		p = endp;
+		while (*p == ' ' || *p == '\t')
+			p++;
+		if (*p != '\0')
+			continue;
+		if (id <= 0 || steps < 0 || coins < 0 ||
+			steps > 1000000 || coins > 1000000)
+			continue;
+
+		for (k = 0; k < count; k++) {
+			if (levels[k].id != (int)id)
+				continue;
+			if (!levels[k].cleared) {
+				levels[k].cleared = 1;
+				levels[k].best_steps = (int)steps;
+				levels[k].best_coins = (int)coins;
+			} else {
+				if (steps < levels[k].best_steps)
+					levels[k].best_steps = (int)steps;
+				if (coins > levels[k].best_coins)
+					levels[k].best_coins = (int)coins;
+			}
+			break;
+		}
+	}
+	free(buf);
+}
+
+void save_write(const LevelInfo *levels, int count)
+{
+	char path[MAX_PATH];
+	FILE *fp;
+	int i;
+
+	build_exe_path(path, MAX_PATH, "save.txt");
+	fp = fopen(path, "wb");
+	if (fp == NULL)
+		return;
+
+	for (i = 0; i < count; i++) {
+		if (levels[i].cleared)
+			fprintf(fp, "%d %d %d\n",
+				levels[i].id, levels[i].best_steps, levels[i].best_coins);
+	}
+	fclose(fp);
 }

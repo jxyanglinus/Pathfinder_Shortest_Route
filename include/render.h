@@ -3,11 +3,20 @@
 
 #include "game.h"
 
-/* 绘制一帧完整画面，按当前阶段决定内容 */
+/* 绘制一帧完整画面，按当前界面与阶段决定内容 */
 void render_frame(const GameState *state);
 
-/* 判断鼠标坐标落在结算框哪个按钮上，返回 CHOICE_EXIT / CHOICE_RESTART，未命中返回 -1 */
-int dialog_hit_button(int mx, int my);
+/* 开屏界面按钮命中检测，返回 SPLASH_START / SPLASH_EXIT，未命中返回 -1 */
+int splash_hit_button(int mx, int my);
+
+/* 关卡选择命中检测，返回关卡下标或 level_count（返回主菜单），未命中返回 -1 */
+int level_select_hit(const GameState *state, int mx, int my);
+
+/* 局内菜单按钮命中检测，返回 PAUSE_*，未命中返回 -1 */
+int pause_hit_button(int mx, int my);
+
+/* 结算框按钮命中检测，返回 CHOICE_*，未命中或禁用项返回 -1 */
+int dialog_hit_button(const GameState *state, int mx, int my);
 
 /* 判断鼠标坐标落在圆环背包哪个槽位上（圆心固定为屏幕中心），未命中返回 -1 */
 int backpack_hit_slot(int mx, int my);

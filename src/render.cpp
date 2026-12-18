@@ -489,7 +489,8 @@ static void draw_end_marker(const GameState *state)
 
 static void draw_map(const GameState *state)
 {
-	DWORD now = GetTickCount();
+	/* 局内菜单暂停时冻结金币摆动，使用打开菜单那一刻的时间戳 */
+	DWORD now = (state->phase == PHASE_PAUSED) ? (DWORD)state->pause_tick : GetTickCount();
 	double t = (double)(now % (DWORD)COIN_SWING_PERIOD_MS) / COIN_SWING_PERIOD_MS;
 	int r, c;
 
@@ -1260,9 +1261,13 @@ static void dim_screen(int left, int top, int right, int bottom)
 	DeleteDC(mem);
 }
 
-static void draw_button(int x, int y, int w, int h, const char *label, int selected)
+static void draw_button(int x, int y, int w, int h, const char *label, int selected, int enabled)
 {
-	if (selected) {
+	if (!enabled) {
+		setfillcolor(RGB(30, 33, 40));
+		solidrectangle(x, y, x + w, y + h);
+		setlinecolor(RGB(48, 54, 66));
+	} else if (selected) {
 		setfillcolor(RGB(36, 86, 120));
 		solidrectangle(x, y, x + w, y + h);
 		setlinecolor(COL_ACCENT);
@@ -1276,8 +1281,365 @@ static void draw_button(int x, int y, int w, int h, const char *label, int selec
 	rectangle(x, y, x + w, y + h);
 
 	ui_font(24, FW_BOLD);
-	settextcolor(selected ? RGB(240, 250, 255) : RGB(166, 174, 190));
+	if (!enabled)
+		settextcolor(RGB(86, 94, 110));
+	else
+		settextcolor(selected ? RGB(240, 250, 255) : RGB(166, 174, 190));
 	outtextxy(x + (w - textwidth(label)) / 2, y + (h - textheight(label)) / 2, label);
+}
+
+/* 静态像素画绘制，用于开屏界面装饰主角 */
+static void draw_sprite_static(int x0, int y0, const char *const *sprite, int mirror)
+{
+	int x, y;
+
+	for (y = 0; y < SPRITE_SIZE; y++)
+		for (x = 0; x < SPRITE_SIZE; x++) {
+			char ch = sprite[y][x];
+
+			if (ch != '.')
+				draw_sprite_pixel(x0, y0, mirror, x, y, ch, 0, 0);
+		}
+}
+
+/* 开屏界面按钮布局，绘制与命中检测共用 */
+#define SPLASH_BTN_W   320
+#define SPLASH_BTN_H   68
+#define SPLASH_BTN_GAP 24
+
+static void splash_button_rect(int index, int *x, int *y, int *w, int *h)
+{
+	*w = SPLASH_BTN_W;
+	*h = SPLASH_BTN_H;
+	*x = (WIN_W - SPLASH_BTN_W) / 2;
+	*y = 466 + index * (SPLASH_BTN_H + SPLASH_BTN_GAP);
+}
+
+int splash_hit_button(int mx, int my)
+{
+	int i;
+
+	for (i = 0; i < 2; i++) {
+		int x, y, w, h;
+
+		splash_button_rect(i, &x, &y, &w, &h);
+		if (mx >= x && mx <= x + w && my >= y && my <= y + h)
+			return i;
+	}
+
+	return -1;
+}
+
+static void draw_splash(const GameState *state)
+{
+	int r, c, i;
+	int btn_x, btn_y, btn_w, btn_h;
+
+	/* 复用游戏内地砖网格作为背景，再整体压暗以突出标题与按钮 */
+	for (r = 0; r < ROWS; r++)
+		for (c = 0; c < COLS; c++) {
+			setfillcolor(((c + r) % 2 == 0) ? COL_FLOOR_A : COL_FLOOR_B);
+			solidrectangle(c * CELL_SIZE, r * CELL_SIZE,
+				c * CELL_SIZE + CELL_SIZE - 1, r * CELL_SIZE + CELL_SIZE - 1);
+		}
+	setlinecolor(COL_GRID);
+	setlinestyle(PS_SOLID, 2);
+	for (i = 1; i < COLS; i++)
+		line(i * CELL_SIZE, 0, i * CELL_SIZE, WIN_H - 1);
+	for (i = 1; i < ROWS; i++)
+		line(0, i * CELL_SIZE, WIN_W - 1, i * CELL_SIZE);
+	dim_screen(0, 0, WIN_W, WIN_H);
+
+	/* 装饰素材：金币、传送门、主角与吸铁石 */
+	draw_coin(210, 330, 46);
+	draw_item_icon(990, 330, ITEM_PORTAL, 48);
+	setfillcolor(COL_GROUND_SHADOW);
+	solidellipse(160, 642, 260, 660);
+	draw_sprite_static(110, 540, SPRITE_FRONT, 0);
+	setfillcolor(COL_GROUND_SHADOW);
+	solidellipse(940, 646, 1040, 664);
+	draw_item_icon(990, 600, ITEM_MAGNET, 46);
+
+	ui_font(72, FW_BOLD);
+	settextcolor(COL_TITLE);
+	text_center(WIN_W / 2, 150, "探路者：最短路径");
+
+	setfillcolor(COL_ACCENT);
+	solidrectangle(WIN_W / 2 - 140, 248, WIN_W / 2 + 140, 252);
+
+	ui_font(24, FW_NORMAL);
+	settextcolor(COL_TEXT_DIM);
+	text_center(WIN_W / 2, 276, "收集金币与道具，找到通往终点的最短路径");
+
+	for (i = 0; i < 2; i++) {
+		splash_button_rect(i, &btn_x, &btn_y, &btn_w, &btn_h);
+		draw_button(btn_x, btn_y, btn_w, btn_h,
+			i == SPLASH_START ? "开始游戏" : "退出游戏",
+			state->splash_choice == i, 1);
+	}
+}
+
+/* 关卡选择布局：3 列卡片网格 + 底部返回按钮 */
+#define LEVEL_CARD_W     300
+#define LEVEL_CARD_GAP_X 40
+
+typedef struct {
+	int x;
+	int y;
+	int w;
+	int h;
+} CardRect;
+
+static void level_select_metrics(int count, int *left, int *top, int *card_h, int *gap_y)
+{
+	int rows = (count + LEVEL_CARD_COLS - 1) / LEVEL_CARD_COLS;
+	int total_w = LEVEL_CARD_COLS * LEVEL_CARD_W + (LEVEL_CARD_COLS - 1) * LEVEL_CARD_GAP_X;
+
+	*left = (WIN_W - total_w) / 2;
+	if (rows <= 1) {
+		*top = 176;
+		*card_h = 344;
+		*gap_y = 0;
+	} else {
+		*top = 148;
+		*card_h = 232;
+		*gap_y = 20;
+	}
+}
+
+static void level_card_rect(int count, int index, CardRect *rc)
+{
+	int left, top, card_h, gap_y;
+
+	level_select_metrics(count, &left, &top, &card_h, &gap_y);
+	rc->w = LEVEL_CARD_W;
+	rc->h = card_h;
+	rc->x = left + (index % LEVEL_CARD_COLS) * (LEVEL_CARD_W + LEVEL_CARD_GAP_X);
+	rc->y = top + (index / LEVEL_CARD_COLS) * (card_h + gap_y);
+}
+
+static void level_back_rect(int *x, int *y, int *w, int *h)
+{
+	*w = 240;
+	*h = 54;
+	*x = (WIN_W - *w) / 2;
+	*y = WIN_H - 84;
+}
+
+int level_select_hit(const GameState *state, int mx, int my)
+{
+	int i;
+	int bx, by, bw, bh;
+
+	level_back_rect(&bx, &by, &bw, &bh);
+	if (mx >= bx && mx <= bx + bw && my >= by && my <= by + bh)
+		return state->level_count;
+
+	for (i = 0; i < state->level_count; i++) {
+		CardRect rc;
+
+		level_card_rect(state->level_count, i, &rc);
+		if (mx >= rc.x && mx <= rc.x + rc.w && my >= rc.y && my <= rc.y + rc.h)
+			return i;
+	}
+
+	return -1;
+}
+
+static void draw_lock_icon(int cx, int cy, COLORREF color)
+{
+	setlinecolor(color);
+	setlinestyle(PS_SOLID, 4);
+	circle(cx, cy - 8, 14);
+	setfillcolor(color);
+	fillroundrect(cx - 22, cy - 6, cx + 22, cy + 24, 8, 8);
+	setfillcolor(RGB(22, 26, 34));
+	solidcircle(cx, cy + 7, 4);
+}
+
+static void draw_level_card(const GameState *state, int index)
+{
+	CardRect rc;
+	const LevelInfo *lv = &state->levels[index];
+	int selected = (state->select_choice == index);
+	int cx;
+	char buf[64];
+
+	level_card_rect(state->level_count, index, &rc);
+	cx = rc.x + rc.w / 2;
+
+	setfillcolor(RGB(8, 10, 14));
+	setlinecolor(RGB(8, 10, 14));
+	fillroundrect(rc.x + 6, rc.y + 8, rc.x + rc.w + 6, rc.y + rc.h + 8, 24, 24);
+
+	if (!lv->unlocked) {
+		draw_round_box(rc.x, rc.y, rc.x + rc.w, rc.y + rc.h, 16,
+			RGB(22, 26, 34), RGB(44, 50, 64));
+	} else {
+		draw_round_box(rc.x, rc.y, rc.x + rc.w, rc.y + rc.h, 16,
+			selected ? RGB(34, 42, 58) : COL_UI_BG,
+			selected ? COL_ACCENT : COL_UI_BORDER);
+	}
+	if (selected && lv->unlocked) {
+		setlinecolor(COL_ACCENT);
+		setlinestyle(PS_SOLID, 3);
+		roundrect(rc.x, rc.y, rc.x + rc.w, rc.y + rc.h, 32, 32);
+	}
+
+	setfillcolor(lv->cleared ? COL_END : (lv->unlocked ? COL_ACCENT : RGB(52, 58, 72)));
+	solidrectangle(rc.x + 18, rc.y + 2, rc.x + rc.w - 18, rc.y + 6);
+
+	snprintf(buf, sizeof(buf), "第 %d 关", lv->id);
+	ui_font(20, FW_NORMAL);
+	settextcolor(lv->unlocked ? COL_TEXT_DIM : RGB(84, 92, 108));
+	text_center(cx, rc.y + 28, buf);
+
+	if (!lv->unlocked) {
+		draw_lock_icon(cx, rc.y + rc.h / 2 - 10, RGB(96, 104, 122));
+		ui_font(20, FW_NORMAL);
+		settextcolor(RGB(100, 108, 126));
+		text_center(cx, rc.y + rc.h - 86, "通关上一关后解锁");
+		return;
+	}
+
+	ui_font(34, FW_BOLD);
+	settextcolor(COL_TITLE);
+	text_center(cx, rc.y + 64, lv->name);
+
+	if (lv->cleared) {
+		ui_font(22, FW_BOLD);
+		settextcolor(COL_END);
+		text_center(cx, rc.y + rc.h - 138, "已通关");
+
+		ui_font(22, FW_NORMAL);
+		settextcolor(COL_TEXT);
+		snprintf(buf, sizeof(buf), "最佳步数：%d", lv->best_steps);
+		text_center(cx, rc.y + rc.h - 96, buf);
+		snprintf(buf, sizeof(buf), "最佳金币：%d", lv->best_coins);
+		text_center(cx, rc.y + rc.h - 60, buf);
+	} else {
+		ui_font(22, FW_NORMAL);
+		settextcolor(COL_ACCENT);
+		text_center(cx, rc.y + rc.h - 104, "可进入");
+
+		ui_font(18, FW_NORMAL);
+		settextcolor(COL_TEXT_DIM);
+		text_center(cx, rc.y + rc.h - 64, "按 Enter 或点击进入");
+	}
+}
+
+static void draw_level_select(const GameState *state)
+{
+	int i;
+	int cleared = 0;
+	int bx, by, bw, bh;
+	char buf[64];
+
+	/* 背景细网格，与开屏界面呼应 */
+	setlinecolor(RGB(22, 26, 34));
+	setlinestyle(PS_SOLID, 1);
+	for (i = 1; i < COLS; i++)
+		line(i * CELL_SIZE, 0, i * CELL_SIZE, WIN_H - 1);
+	for (i = 1; i < ROWS; i++)
+		line(0, i * CELL_SIZE, WIN_W - 1, i * CELL_SIZE);
+
+	for (i = 0; i < state->level_count; i++)
+		if (state->levels[i].cleared)
+			cleared++;
+
+	ui_font(44, FW_BOLD);
+	settextcolor(COL_TITLE);
+	text_center(WIN_W / 2, 42, "选择关卡");
+
+	snprintf(buf, sizeof(buf), "已通关 %d / %d", cleared, state->level_count);
+	ui_font(22, FW_NORMAL);
+	settextcolor(COL_TEXT_DIM);
+	text_center(WIN_W / 2, 108, buf);
+
+	for (i = 0; i < state->level_count; i++)
+		draw_level_card(state, i);
+
+	level_back_rect(&bx, &by, &bw, &bh);
+	draw_button(bx, by, bw, bh, "返回主菜单",
+		state->select_choice == state->level_count, 1);
+}
+
+/* 局内菜单布局与命中检测 */
+typedef struct {
+	int left;
+	int top;
+	int w;
+	int h;
+	int btn_x;
+	int btn_y[PAUSE_COUNT];
+	int btn_w;
+	int btn_h;
+} PauseLayout;
+
+static const char *const PAUSE_LABELS[PAUSE_COUNT] = {
+	"继续游戏",
+	"重新开始本关",
+	"返回关卡选择",
+	"返回主菜单",
+	"退出游戏"
+};
+
+static void pause_layout(PauseLayout *pl)
+{
+	int i;
+	int gap = 12;
+
+	pl->w = 440;
+	pl->h = 468;
+	pl->left = WIN_W / 2 - pl->w / 2;
+	pl->top = WIN_H / 2 - pl->h / 2;
+	pl->btn_w = 340;
+	pl->btn_h = 54;
+	pl->btn_x = WIN_W / 2 - pl->btn_w / 2;
+	for (i = 0; i < PAUSE_COUNT; i++)
+		pl->btn_y[i] = pl->top + 104 + i * (pl->btn_h + gap);
+}
+
+int pause_hit_button(int mx, int my)
+{
+	PauseLayout pl;
+	int i;
+
+	pause_layout(&pl);
+	for (i = 0; i < PAUSE_COUNT; i++) {
+		if (mx >= pl.btn_x && mx <= pl.btn_x + pl.btn_w &&
+			my >= pl.btn_y[i] && my <= pl.btn_y[i] + pl.btn_h)
+			return i;
+	}
+
+	return -1;
+}
+
+static void draw_pause_menu(const GameState *state)
+{
+	PauseLayout pl;
+	int i;
+
+	dim_screen(0, 0, WIN_W, WIN_H);
+	pause_layout(&pl);
+
+	setfillcolor(RGB(10, 11, 15));
+	setlinecolor(RGB(10, 11, 15));
+	fillroundrect(pl.left + 8, pl.top + 10, pl.left + pl.w + 8,
+		pl.top + pl.h + 10, 28, 28);
+	draw_round_box(pl.left, pl.top, pl.left + pl.w, pl.top + pl.h, 14,
+		COL_UI_BG, COL_UI_BORDER);
+
+	setfillcolor(COL_ACCENT);
+	solidrectangle(pl.left + 20, pl.top + 2, pl.left + pl.w - 20, pl.top + 5);
+
+	ui_font(32, FW_BOLD);
+	settextcolor(COL_TITLE);
+	text_center(WIN_W / 2, pl.top + 36, "游戏菜单");
+
+	for (i = 0; i < PAUSE_COUNT; i++)
+		draw_button(pl.btn_x, pl.btn_y[i], pl.btn_w, pl.btn_h,
+			PAUSE_LABELS[i], state->pause_choice == i, 1);
 }
 
 /* 结算框与按钮的布局，绘制与鼠标命中检测共用，保证坐标一致 */
@@ -1286,8 +1648,8 @@ typedef struct {
 	int top;
 	int w;
 	int h;
-	int btn_x[2];
-	int btn_y;
+	int btn_x[CHOICE_COUNT];
+	int btn_y[CHOICE_COUNT];
 	int btn_w;
 	int btn_h;
 } DialogLayout;
@@ -1296,28 +1658,41 @@ static void dialog_layout(DialogLayout *dl)
 {
 	int cx = WIN_W / 2;
 	int cy = WIN_H / 2;
-	int gap = 32;
+	int gap_x = 20;
+	int gap_y = 16;
+	int i;
 
-	dl->w = 560;
-	dl->h = 300;
+	dl->w = 620;
+	dl->h = 360;
 	dl->left = cx - dl->w / 2;
 	dl->top = cy - dl->h / 2;
-	dl->btn_w = 190;
-	dl->btn_h = 58;
-	dl->btn_y = dl->top + dl->h - 96;
-	dl->btn_x[CHOICE_EXIT] = cx - gap / 2 - dl->btn_w;
-	dl->btn_x[CHOICE_RESTART] = cx + gap / 2;
+	dl->btn_w = 250;
+	dl->btn_h = 56;
+	for (i = 0; i < CHOICE_COUNT; i++) {
+		dl->btn_x[i] = dl->left + (dl->w - (dl->btn_w * 2 + gap_x)) / 2 +
+			(i % 2) * (dl->btn_w + gap_x);
+		dl->btn_y[i] = dl->top + 198 + (i / 2) * (dl->btn_h + gap_y);
+	}
 }
 
-int dialog_hit_button(int mx, int my)
+static int dialog_choice_enabled(const GameState *state, int choice)
+{
+	if (choice == CHOICE_NEXT)
+		return state->current_level + 1 < state->level_count;
+	return choice >= 0 && choice < CHOICE_COUNT;
+}
+
+int dialog_hit_button(const GameState *state, int mx, int my)
 {
 	DialogLayout dl;
 	int i;
 
 	dialog_layout(&dl);
-	for (i = 0; i < 2; i++) {
+	for (i = 0; i < CHOICE_COUNT; i++) {
+		if (!dialog_choice_enabled(state, i))
+			continue;
 		if (mx >= dl.btn_x[i] && mx <= dl.btn_x[i] + dl.btn_w &&
-			my >= dl.btn_y && my <= dl.btn_y + dl.btn_h)
+			my >= dl.btn_y[i] && my <= dl.btn_y[i] + dl.btn_h)
 			return i;
 	}
 
@@ -1326,12 +1701,16 @@ int dialog_hit_button(int mx, int my)
 
 static void draw_cleared(const GameState *state)
 {
+	static const char *const labels[CHOICE_COUNT] = {
+		"下一关", "重新开始", "返回关卡选择", "退出游戏"
+	};
 	char buf[64];
 	char buf2[64];
 	int x;
 	int w1, w2;
 	int text_gap = 44;
 	int cx = WIN_W / 2;
+	int i;
 	DialogLayout dl;
 
 	dialog_layout(&dl);
@@ -1349,37 +1728,58 @@ static void draw_cleared(const GameState *state)
 
 	ui_font(34, FW_BOLD);
 	settextcolor(COL_TEXT);
-	text_center(cx, dl.top + 44, "恭喜你到达终点！");
+	text_center(cx, dl.top + 34, "恭喜你到达终点！");
+
+	if (state->current_level >= 0 && state->current_level < state->level_count) {
+		snprintf(buf, sizeof(buf), "第 %d 关 · %s",
+			state->levels[state->current_level].id,
+			state->levels[state->current_level].name);
+		ui_font(22, FW_NORMAL);
+		settextcolor(COL_ACCENT);
+		text_center(cx, dl.top + 94, buf);
+	}
 
 	snprintf(buf, sizeof(buf), "步数：%d", state->steps);
 	snprintf(buf2, sizeof(buf2), "金币：%d / %d",
 		state->coins_collected, state->map.coin_total);
-	ui_font(26, FW_NORMAL);
+	ui_font(24, FW_NORMAL);
 	settextcolor(COL_TEXT);
 	w1 = textwidth(buf);
 	w2 = textwidth(buf2);
 	x = cx - (w1 + text_gap + w2) / 2;
-	outtextxy(x, dl.top + 104, buf);
-	outtextxy(x + w1 + text_gap, dl.top + 104, buf2);
+	outtextxy(x, dl.top + 134, buf);
+	outtextxy(x + w1 + text_gap, dl.top + 134, buf2);
 
-	draw_button(dl.btn_x[CHOICE_EXIT], dl.btn_y, dl.btn_w, dl.btn_h,
-		"结束游戏", state->choice == CHOICE_EXIT);
-	draw_button(dl.btn_x[CHOICE_RESTART], dl.btn_y, dl.btn_w, dl.btn_h,
-		"重新开始", state->choice == CHOICE_RESTART);
+	for (i = 0; i < CHOICE_COUNT; i++)
+		draw_button(dl.btn_x[i], dl.btn_y[i], dl.btn_w, dl.btn_h, labels[i],
+			state->choice == i, dialog_choice_enabled(state, i));
 }
 
 static void draw_fatal(const GameState *state)
 {
 	const char *msg;
+	const char *hint;
 	int box_w = 520;
 	int box_h = 220;
 	int left = WIN_W / 2 - box_w / 2;
 	int top = WIN_H / 2 - box_h / 2;
 
-	if (state->map_status == MAP_ERR_MISSING)
+	if (state->level_list_status == LEVEL_LIST_ERR_MISSING) {
+		msg = "关卡列表缺失";
+		hint = "按回车键退出游戏";
+	} else if (state->level_list_status == LEVEL_LIST_ERR_FORMAT) {
+		msg = "关卡列表格式错误";
+		hint = "按回车键退出游戏";
+	} else if (state->fatal_from_select) {
+		msg = (state->map_status == MAP_ERR_MISSING) ? "关卡地图缺失" : "关卡地图格式错误";
+		hint = "按回车键返回关卡选择";
+	} else if (state->map_status == MAP_ERR_MISSING) {
 		msg = "地图文件缺失";
-	else
+		hint = "按回车键退出游戏";
+	} else {
 		msg = "地图文件格式错误";
+		hint = "按回车键退出游戏";
+	}
 
 	setbkcolor(COL_BG);
 	cleardevice();
@@ -1395,7 +1795,7 @@ static void draw_fatal(const GameState *state)
 
 	ui_font(22, FW_NORMAL);
 	settextcolor(COL_TEXT);
-	text_center(WIN_W / 2, top + 136, "按回车键退出游戏");
+	text_center(WIN_W / 2, top + 136, hint);
 }
 
 void render_frame(const GameState *state)
@@ -1405,6 +1805,15 @@ void render_frame(const GameState *state)
 	setbkmode(TRANSPARENT);
 	setbkcolor(COL_BG);
 	cleardevice();
+
+	if (state->screen == SCREEN_SPLASH) {
+		draw_splash(state);
+		return;
+	}
+	if (state->screen == SCREEN_LEVEL_SELECT) {
+		draw_level_select(state);
+		return;
+	}
 
 	if (state->phase == PHASE_FATAL) {
 		draw_fatal(state);
@@ -1450,4 +1859,6 @@ void render_frame(const GameState *state)
 
 	if (state->phase == PHASE_CLEARED)
 		draw_cleared(state);
+	else if (state->phase == PHASE_PAUSED)
+		draw_pause_menu(state);
 }

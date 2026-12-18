@@ -35,12 +35,50 @@
 #define ITEM_PORTAL    1
 #define ITEM_MAGNET    2
 
+/* 关卡清单上限与关卡选择卡片列数 */
+#define LEVEL_MAX       16
+#define LEVEL_CARD_COLS 3
+
 /* 地图加载结果 */
 typedef enum {
 	MAP_OK = 0,
 	MAP_ERR_MISSING,
 	MAP_ERR_FORMAT
 } MapStatus;
+
+/* 应用界面 */
+typedef enum {
+	SCREEN_SPLASH = 0,
+	SCREEN_LEVEL_SELECT,
+	SCREEN_GAME
+} AppScreen;
+
+/* 关卡清单加载结果 */
+typedef enum {
+	LEVEL_LIST_OK = 0,
+	LEVEL_LIST_ERR_MISSING,
+	LEVEL_LIST_ERR_FORMAT
+} LevelListStatus;
+
+/* 关卡信息：清单解析结果与本地进度合并后的数据 */
+typedef struct {
+	int id;
+	char name[64];
+	char map_path[128];
+	int unlocked;
+	int cleared;
+	int best_steps;
+	int best_coins;
+} LevelInfo;
+
+/* 按通关记录刷新解锁状态：第 1 关始终解锁，其余关卡需上一关已通关 */
+static void levels_refresh_unlocks(LevelInfo *levels, int count)
+{
+	int i;
+
+	for (i = 0; i < count; i++)
+		levels[i].unlocked = (i == 0) || (levels[i - 1].cleared != 0);
+}
 
 /* 地图数据，行列均从 0 开始，仅内部使用 */
 typedef struct {
@@ -56,13 +94,29 @@ typedef struct {
 /* 游戏阶段 */
 typedef enum {
 	PHASE_PLAYING = 0,
+	PHASE_PAUSED,
 	PHASE_CLEARED,
 	PHASE_FATAL
 } GamePhase;
 
-/* 结算框选项 */
-#define CHOICE_EXIT    0
-#define CHOICE_RESTART 1
+/* 结算框选项：2x2 排布 */
+#define CHOICE_NEXT         0
+#define CHOICE_RESTART      1
+#define CHOICE_LEVEL_SELECT 2
+#define CHOICE_EXIT         3
+#define CHOICE_COUNT        4
+
+/* 局内菜单选项 */
+#define PAUSE_RESUME       0
+#define PAUSE_RESTART      1
+#define PAUSE_LEVEL_SELECT 2
+#define PAUSE_SPLASH       3
+#define PAUSE_EXIT         4
+#define PAUSE_COUNT        5
+
+/* 开屏界面按钮 */
+#define SPLASH_START 0
+#define SPLASH_EXIT  1
 
 /* 角色朝向 */
 typedef enum {
@@ -81,6 +135,16 @@ typedef enum {
 
 /* 全局游戏状态 */
 typedef struct {
+	AppScreen screen;
+	LevelListStatus level_list_status;
+	LevelInfo levels[LEVEL_MAX];
+	int level_count;
+	int current_level;
+	int fatal_from_select;
+	int splash_choice;
+	int select_choice;
+	int pause_choice;
+	unsigned long pause_tick;
 	MapData map;
 	MapStatus map_status;
 	int player_col;
