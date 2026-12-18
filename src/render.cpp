@@ -38,12 +38,16 @@
 #define COL_WARN        RGB(232, 122, 112)
 #define COL_ITEM_PORTAL       RGB(108, 92, 220)
 #define COL_ITEM_PORTAL_DARK  RGB(38, 32, 78)
+#define COL_ITEM_PORTAL_MID   RGB(84, 68, 190)
 #define COL_ITEM_PORTAL_LIGHT RGB(150, 232, 255)
 #define COL_ITEM_MAGNET       RGB(220, 76, 68)
+#define COL_ITEM_MAGNET_DARK  RGB(70, 24, 22)
+#define COL_ITEM_MAGNET_HI    RGB(246, 132, 120)
 #define COL_ITEM_MAGNET_TIP   RGB(220, 224, 234)
+#define COL_GROUND_SHADOW     RGB(40, 43, 37)
 
-#define RING_RADIUS    56
-#define RING_SLOT_SIZE 34
+#define RING_RADIUS    92
+#define RING_SLOT_SIZE 40
 
 /* 相机偏移，每帧渲染前由玩家所在格计算 */
 static int s_cam_x = 0;
@@ -120,37 +124,107 @@ static void draw_coin(int cx, int cy, int radius)
 	outtextxy(cx - textwidth("$") / 2, cy - textheight("$") / 2, "$");
 }
 
-/* 道具图标：传送门为同心圆环，吸铁石为 U 形磁铁，地图与背包槽位共用 */
+/* 道具图标：传送门为多层旋涡圆环，吸铁石为带描边与高光的 U 形磁铁，地图与背包槽位共用 */
 static void draw_item_icon(int cx, int cy, int item, int r)
 {
 	if (item == ITEM_PORTAL) {
-		setlinestyle(PS_SOLID, 2);
-		setfillcolor(COL_ITEM_PORTAL);
+		int rim = (r >= 20) ? 3 : 1;
+		int i;
+
+		setlinestyle(PS_SOLID, rim);
+		setfillcolor(COL_ITEM_PORTAL_DARK);
 		solidcircle(cx, cy, r);
+		setlinecolor(COL_ITEM_PORTAL_MID);
+		circle(cx, cy, r - rim);
+
+		setfillcolor(COL_ITEM_PORTAL);
+		solidcircle(cx, cy, r * 9 / 10);
+
 		setfillcolor(COL_ITEM_PORTAL_DARK);
-		solidcircle(cx, cy, r * 2 / 3);
+		solidcircle(cx, cy, r * 7 / 10);
+
+		setfillcolor(COL_ITEM_PORTAL_MID);
+		solidcircle(cx, cy, r * 11 / 20);
+
 		setfillcolor(COL_ITEM_PORTAL_LIGHT);
-		solidcircle(cx, cy, r * 2 / 5);
-		setfillcolor(COL_ITEM_PORTAL_DARK);
-		solidcircle(cx, cy, r / 5);
+		solidcircle(cx, cy, r * 3 / 10);
+
+		setfillcolor(RGB(236, 252, 255));
+		solidcircle(cx, cy, r / 6);
+
+		/* 左上方高光弧与环绕光点，增强旋涡层次 */
 		setlinecolor(COL_ITEM_PORTAL_LIGHT);
-		circle(cx, cy, r * 5 / 6);
+		setlinestyle(PS_SOLID, rim);
+		arc(cx - r * 4 / 5, cy - r * 4 / 5, cx + r * 4 / 5, cy + r * 4 / 5,
+			COIN_PI * 1.05, COIN_PI * 1.55);
+
+		setfillcolor(COL_ITEM_PORTAL_LIGHT);
+		for (i = 0; i < 4; i++) {
+			double ang = COIN_PI / 4.0 + i * COIN_PI / 2.0;
+			int dx = (int)(cos(ang) * r * 0.62);
+			int dy = (int)(sin(ang) * r * 0.62);
+			solidcircle(cx + dx, cy + dy, r / 12 + 1);
+		}
 	} else if (item == ITEM_MAGNET) {
 		int t = r * 2 / 5;
 		int hx = r * 3 / 5;
 		int top = cy - r;
 		int bot = cy + r / 3;
+		int ow = (r >= 20) ? 3 : 1;
+		int hi_w = t / 4;
 
 		if (t < 3)
 			t = 3;
+		if (hi_w < 1)
+			hi_w = 1;
+
+		/* 深色描边与底部圆角 */
+		setlinestyle(PS_SOLID, t + ow * 2);
+		setlinecolor(COL_ITEM_MAGNET_DARK);
+		line(cx - hx, top + t / 2, cx - hx, bot);
+		line(cx - hx, bot, cx + hx, bot);
+		line(cx + hx, bot, cx + hx, top + t / 2);
+		setfillcolor(COL_ITEM_MAGNET_DARK);
+		solidcircle(cx - hx, bot, (t + ow * 2) / 2);
+		solidcircle(cx + hx, bot, (t + ow * 2) / 2);
+
+		/* 红色磁体 */
 		setlinestyle(PS_SOLID, t);
 		setlinecolor(COL_ITEM_MAGNET);
 		line(cx - hx, top + t / 2, cx - hx, bot);
 		line(cx - hx, bot, cx + hx, bot);
 		line(cx + hx, bot, cx + hx, top + t / 2);
+		setfillcolor(COL_ITEM_MAGNET);
+		solidcircle(cx - hx, bot, t / 2);
+		solidcircle(cx + hx, bot, t / 2);
+
+		/* 磁体高光 */
+		setlinestyle(PS_SOLID, hi_w);
+		setlinecolor(COL_ITEM_MAGNET_HI);
+		line(cx - hx - t / 5, top + t, cx - hx - t / 5, bot - t / 2);
+		line(cx - hx + t / 2, bot - t / 5, cx + hx - t / 2, bot - t / 5);
+
+		/* 银白磁极与描边 */
+		setlinestyle(PS_SOLID, t + ow * 2);
+		setlinecolor(COL_ITEM_MAGNET_DARK);
+		line(cx - hx, top, cx - hx, top + t / 2);
+		line(cx + hx, top, cx + hx, top + t / 2);
+		setfillcolor(COL_ITEM_MAGNET_DARK);
+		solidcircle(cx - hx, top, (t + ow * 2) / 2);
+		solidcircle(cx + hx, top, (t + ow * 2) / 2);
+
+		setlinestyle(PS_SOLID, t);
 		setlinecolor(COL_ITEM_MAGNET_TIP);
 		line(cx - hx, top, cx - hx, top + t / 2);
 		line(cx + hx, top, cx + hx, top + t / 2);
+		setfillcolor(COL_ITEM_MAGNET_TIP);
+		solidcircle(cx - hx, top, t / 2);
+		solidcircle(cx + hx, top, t / 2);
+
+		setlinestyle(PS_SOLID, hi_w);
+		setlinecolor(RGB(255, 255, 255));
+		line(cx - hx - t / 5, top + t / 8, cx - hx - t / 5, top + t / 3);
+		line(cx + hx - t / 5, top + t / 8, cx + hx - t / 5, top + t / 3);
 	}
 }
 
@@ -269,13 +343,17 @@ static void draw_coin_spin(int cx, int cy, int radius, double angle)
 	double s = sin(angle);
 	double ac = fabs(c);
 	int w = (int)(radius * ac + 0.5);
+	int lw = (radius >= 24) ? 3 : 2;
+	int thickness = radius / 4;
+	int rim = radius / 5;
 	int ring_w;
-	int thickness = 4;
 	int face_dx;
 	int face_x;
 	int back_x;
 	double face_t;
 
+	if (thickness < 2)
+		thickness = 2;
 	if (w < 1)
 		w = 1;
 
@@ -284,7 +362,7 @@ static void draw_coin_spin(int cx, int cy, int radius, double angle)
 	face_x = cx + face_dx;
 	back_x = cx - face_dx;
 
-	setlinestyle(PS_SOLID, 2);
+	setlinestyle(PS_SOLID, lw);
 	setfillcolor(COL_COIN_LO);
 	setlinecolor(COL_COIN_LO);
 	/* 沿前后两面的偏移方向连续叠放椭圆，形成贴合币面轮廓的厚度侧边 */
@@ -304,12 +382,32 @@ static void draw_coin_spin(int cx, int cy, int radius, double angle)
 	solidellipse(face_x - w, cy - radius, face_x + w, cy + radius);
 	ellipse(face_x - w, cy - radius, face_x + w, cy + radius);
 
-	if (w >= 3) {
-		ring_w = (int)((radius - 4) * ac + 0.5);
+	if (w >= rim + 2) {
+		ring_w = (int)((radius - rim) * ac + 0.5);
 		if (ring_w < 1)
 			ring_w = 1;
 		setlinecolor(mix_color(COL_COIN_LO, COL_COIN_HI, face_t));
-		ellipse(face_x - ring_w, cy - (radius - 4), face_x + ring_w, cy + (radius - 4));
+		setlinestyle(PS_SOLID, (radius >= 24) ? 2 : 1);
+		ellipse(face_x - ring_w, cy - (radius - rim), face_x + ring_w, cy + (radius - rim));
+
+		if (w >= rim * 2 + 2) {
+			int inner_w = (int)((radius - rim * 2) * ac + 0.5);
+			if (inner_w < 1)
+				inner_w = 1;
+			setlinecolor(mix_color(COL_COIN_LO, COL_COIN_HI, face_t * 0.45));
+			ellipse(face_x - inner_w, cy - (radius - rim * 2),
+				face_x + inner_w, cy + (radius - rim * 2));
+		}
+	}
+
+	/* 左上方高光斑，增强金属质感 */
+	if (w >= rim * 2) {
+		int gx = face_x - w * 2 / 5;
+		int gy = cy - radius * 2 / 5;
+		int gw = radius / 8;
+		int gh = radius / 12;
+		setfillcolor(mix_color(COL_COIN_HI, RGB(255, 255, 255), 0.35 * face_t));
+		solidellipse(gx - gw, gy - gh, gx + gw, gy + gh);
 	}
 
 	/* 美刀符号与币面同步横向收窄、随明暗淡出；背面朝向观察者时水平镜像 */
@@ -331,7 +429,7 @@ static void draw_grid(void)
 	int i;
 
 	setlinecolor(COL_GRID);
-	setlinestyle(PS_SOLID, 1);
+	setlinestyle(PS_SOLID, 2);
 	for (i = 1; i < COLS; i++)
 		line(s_cam_x + i * CELL_SIZE, s_cam_y,
 			s_cam_x + i * CELL_SIZE, s_cam_y + MAP_PIXEL_H - 1);
@@ -349,19 +447,19 @@ static void draw_wall(int c, int r)
 	int y2 = y + CELL_SIZE - 1;
 
 	setfillcolor(COL_WALL_SHADOW);
-	solidrectangle(x + 3, y2 - 3, x2 + 3, y2 + 3);
-	solidrectangle(x2 - 3, y + 3, x2 + 3, y2);
+	solidrectangle(x + 6, y2 - 6, x2 + 6, y2 + 6);
+	solidrectangle(x2 - 6, y + 6, x2 + 6, y2);
 
 	setfillcolor(COL_WALL_BODY);
 	solidrectangle(x, y, x2, y2);
 
 	setfillcolor(COL_WALL_HI);
-	solidrectangle(x, y, x2, y + 3);
-	solidrectangle(x, y, x + 3, y2);
+	solidrectangle(x, y, x2, y + 6);
+	solidrectangle(x, y, x + 6, y2);
 
 	setfillcolor(COL_WALL_LO);
-	solidrectangle(x, y2 - 3, x2, y2);
-	solidrectangle(x2 - 3, y, x2, y2);
+	solidrectangle(x, y2 - 6, x2, y2);
+	solidrectangle(x2 - 6, y, x2, y2);
 }
 
 /* 格子内的空心方框标记，起点与终点共用同一造型 */
@@ -373,10 +471,10 @@ static void draw_cell_box(int col, int row, COLORREF color)
 	int y2 = y + CELL_SIZE - 1;
 
 	setfillcolor(color);
-	solidrectangle(x + 4, y + 4, x2 - 4, y + 7);
-	solidrectangle(x + 4, y2 - 7, x2 - 4, y2 - 4);
-	solidrectangle(x + 4, y + 4, x + 7, y2 - 4);
-	solidrectangle(x2 - 7, y + 4, x2 - 4, y2 - 4);
+	solidrectangle(x + 8, y + 8, x2 - 8, y + 13);
+	solidrectangle(x + 8, y2 - 13, x2 - 8, y2 - 8);
+	solidrectangle(x + 8, y + 8, x + 13, y2 - 8);
+	solidrectangle(x2 - 13, y + 8, x2 - 8, y2 - 8);
 }
 
 static void draw_start_marker(const GameState *state)
@@ -410,9 +508,14 @@ static void draw_map(const GameState *state)
 		for (c = 0; c < COLS; c++) {
 			char t = state->map.tiles[r][c];
 
-			if (t == TILE_PORTAL || t == TILE_MAGNET)
-				draw_item_icon(c * CELL_SIZE + CELL_SIZE / 2 + s_cam_x,
-					r * CELL_SIZE + CELL_SIZE / 2 + s_cam_y, tile_to_item(t), 13);
+			if (t == TILE_PORTAL || t == TILE_MAGNET) {
+				int cx = c * CELL_SIZE + CELL_SIZE / 2 + s_cam_x;
+				int cy = r * CELL_SIZE + CELL_SIZE / 2 + s_cam_y;
+
+				setfillcolor(COL_GROUND_SHADOW);
+				solidellipse(cx - 26, cy + 22, cx + 26, cy + 38);
+				draw_item_icon(cx, cy, tile_to_item(t), 30);
+			}
 		}
 
 	for (r = 0; r < ROWS; r++)
@@ -421,8 +524,12 @@ static void draw_map(const GameState *state)
 				/* 按行列错开相位，避免所有金币整齐划一地同步摆动 */
 				double phase = (double)((r * 5 + c * 11) % 16) * (2.0 * COIN_PI / 16.0);
 				double angle = COIN_SWING_AMP * sin(2.0 * COIN_PI * t + phase);
-				draw_coin_spin(c * CELL_SIZE + CELL_SIZE / 2 + s_cam_x,
-					r * CELL_SIZE + CELL_SIZE / 2 + s_cam_y, 16, angle);
+				int cx = c * CELL_SIZE + CELL_SIZE / 2 + s_cam_x;
+				int cy = r * CELL_SIZE + CELL_SIZE / 2 + s_cam_y;
+
+				setfillcolor(COL_GROUND_SHADOW);
+				solidellipse(cx - 22, cy + 24, cx + 22, cy + 36);
+				draw_coin_spin(cx, cy, 30, angle);
 			}
 		}
 
@@ -441,18 +548,28 @@ static COLORREF sprite_color(char ch)
 		return RGB(24, 26, 32);
 	case 'F':
 		return RGB(217, 139, 74);
+	case 'L':
+		return RGB(246, 190, 112);
+	case 'D':
+		return RGB(164, 92, 40);
 	case 'W':
 		return RGB(242, 226, 196);
 	case 'E':
 		return RGB(32, 34, 40);
+	case 'K':
+		return RGB(250, 252, 255);
 	case 'P':
 		return RGB(226, 150, 150);
 	case 'H':
 		return RGB(200, 162, 100);
 	case 'R':
 		return RGB(178, 70, 47);
+	case 'r':
+		return RGB(232, 112, 90);
 	case 'B':
 		return RGB(122, 90, 56);
+	case 'b':
+		return RGB(160, 120, 76);
 	case 'N':
 		return RGB(85, 64, 31);
 	default:
@@ -460,7 +577,7 @@ static COLORREF sprite_color(char ch)
 	}
 }
 
-/* 把 20x20 的角色像素图按 2 倍放大绘制到网格上，朝右时水平镜像侧面图 */
+/* 把 25x25 的角色像素图按 4 倍放大绘制到网格上，先铺脚下阴影，朝右时水平镜像侧面图 */
 static void draw_player(const GameState *state)
 {
 	const char *const *sprite;
@@ -468,6 +585,10 @@ static void draw_player(const GameState *state)
 	int x0 = state->player_col * CELL_SIZE + s_cam_x;
 	int y0 = state->player_row * CELL_SIZE + s_cam_y;
 	int y, x;
+
+	setfillcolor(COL_GROUND_SHADOW);
+	solidellipse(WIN_W / 2 - 36, WIN_H / 2 + 30,
+		WIN_W / 2 + 36, WIN_H / 2 + 48);
 
 	if (state->facing == FACE_UP) {
 		sprite = SPRITE_BACK;
@@ -648,19 +769,19 @@ static void draw_portal_overlay(const GameState *state)
 			x = c * CELL_SIZE + s_cam_x;
 			y = r * CELL_SIZE + s_cam_y;
 			if (c == state->portal_hover_col && r == state->portal_hover_row) {
-				setlinestyle(PS_SOLID, 3);
+				setlinestyle(PS_SOLID, 5);
 				setlinecolor(COL_ACCENT);
-				rectangle(x + 4, y + 4, x + CELL_SIZE - 5, y + CELL_SIZE - 5);
+				rectangle(x + 8, y + 8, x + CELL_SIZE - 9, y + CELL_SIZE - 9);
 				setfillcolor(COL_ACCENT);
-				solidrectangle(x + 4, y + 4, x + 9, y + 9);
-				solidrectangle(x + CELL_SIZE - 10, y + 4, x + CELL_SIZE - 5, y + 9);
-				solidrectangle(x + 4, y + CELL_SIZE - 10, x + 9, y + CELL_SIZE - 5);
-				solidrectangle(x + CELL_SIZE - 10, y + CELL_SIZE - 10,
-					x + CELL_SIZE - 5, y + CELL_SIZE - 5);
+				solidrectangle(x + 8, y + 8, x + 17, y + 17);
+				solidrectangle(x + CELL_SIZE - 18, y + 8, x + CELL_SIZE - 9, y + 17);
+				solidrectangle(x + 8, y + CELL_SIZE - 18, x + 17, y + CELL_SIZE - 9);
+				solidrectangle(x + CELL_SIZE - 18, y + CELL_SIZE - 18,
+					x + CELL_SIZE - 9, y + CELL_SIZE - 9);
 			} else {
-				setlinestyle(PS_SOLID, 1);
+				setlinestyle(PS_SOLID, 2);
 				setlinecolor(RGB(70, 150, 190));
-				rectangle(x + 5, y + 5, x + CELL_SIZE - 6, y + CELL_SIZE - 6);
+				rectangle(x + 10, y + 10, x + CELL_SIZE - 11, y + CELL_SIZE - 11);
 			}
 		}
 
@@ -687,7 +808,7 @@ static void draw_backpack_ring(const GameState *state)
 	int i;
 	int tw, th, bx, by;
 
-	setlinestyle(PS_SOLID, 2);
+	setlinestyle(PS_SOLID, 3);
 	setlinecolor(RGB(78, 86, 108));
 	circle(pcx, pcy, RING_RADIUS);
 
@@ -698,20 +819,20 @@ static void draw_backpack_ring(const GameState *state)
 		ring_slot_center(i, &sx, &sy);
 
 		setfillcolor(RGB(10, 11, 15));
-		solidrectangle(sx - half + 2, sy - half + 3, sx + half + 2, sy + half + 3);
+		solidrectangle(sx - half + 3, sy - half + 4, sx + half + 3, sy + half + 4);
 
 		setfillcolor(selected ? RGB(40, 74, 96) : RGB(28, 31, 40));
 		solidrectangle(sx - half, sy - half, sx + half, sy + half);
 		setlinecolor(selected ? COL_ACCENT : RGB(70, 76, 94));
-		setlinestyle(PS_SOLID, selected ? 2 : 1);
+		setlinestyle(PS_SOLID, selected ? 3 : 1);
 		rectangle(sx - half, sy - half, sx + half, sy + half);
 
 		if (state->backpack[i] != ITEM_NONE) {
-			draw_item_icon(sx, sy, state->backpack[i], 12);
+			draw_item_icon(sx, sy, state->backpack[i], 14);
 		} else {
 			setlinecolor(RGB(62, 68, 84));
 			setlinestyle(PS_SOLID, 1);
-			circle(sx, sy, 4);
+			circle(sx, sy, 5);
 		}
 	}
 

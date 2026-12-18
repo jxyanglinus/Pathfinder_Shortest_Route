@@ -7,7 +7,7 @@
 /* 地图与窗口尺寸（格数 / 像素） */
 #define COLS        16
 #define ROWS        16
-#define CELL_SIZE   50
+#define CELL_SIZE   100
 
 #define MAP_PIXEL_W (COLS * CELL_SIZE)
 #define MAP_PIXEL_H (ROWS * CELL_SIZE)
@@ -15,7 +15,7 @@
 #define WIN_H       800
 
 /* 黑白同心圆过渡：圆心为屏幕中心，从圆环外缘扩散到覆盖窗口四角 */
-#define GRAY_RING_RADIUS 73.0
+#define GRAY_RING_RADIUS 112.0
 #define GRAY_MAX_RADIUS  722.0
 #define GRAY_OPEN_MS     1000
 #define GRAY_CLOSE_MS    500
