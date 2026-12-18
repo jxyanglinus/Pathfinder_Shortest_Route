@@ -52,18 +52,22 @@ static void handle_playing(GameState *state, int vk)
 {
 	switch (vk) {
 	case 'W':
+	case VK_UP:
 		state->facing = FACE_UP;
 		try_move(state, 0, -1);
 		break;
 	case 'S':
+	case VK_DOWN:
 		state->facing = FACE_DOWN;
 		try_move(state, 0, 1);
 		break;
 	case 'A':
+	case VK_LEFT:
 		state->facing = FACE_LEFT;
 		try_move(state, -1, 0);
 		break;
 	case 'D':
+	case VK_RIGHT:
 		state->facing = FACE_RIGHT;
 		try_move(state, 1, 0);
 		break;
@@ -76,9 +80,15 @@ static void handle_cleared(GameState *state, int vk)
 {
 	switch (vk) {
 	case VK_LEFT:
+	case VK_UP:
+	case 'A':
+	case 'W':
 		state->choice = CHOICE_EXIT;
 		break;
 	case VK_RIGHT:
+	case VK_DOWN:
+	case 'D':
+	case 'S':
 		state->choice = CHOICE_RESTART;
 		break;
 	case VK_RETURN:
@@ -94,8 +104,14 @@ static void handle_cleared(GameState *state, int vk)
 
 void input_handle(GameState *state)
 {
-	static const int play_keys[4] = { 'W', 'S', 'A', 'D' };
-	static const int clear_keys[3] = { VK_LEFT, VK_RIGHT, VK_RETURN };
+	static const int play_keys[8] = {
+		'W', VK_UP, 'S', VK_DOWN, 'A', VK_LEFT, 'D', VK_RIGHT
+	};
+	static const int clear_keys[9] = {
+		VK_LEFT, VK_UP, 'A', 'W',
+		VK_RIGHT, VK_DOWN, 'D', 'S',
+		VK_RETURN
+	};
 	ExMessage msg;
 	int foreground;
 	int i;
@@ -107,12 +123,12 @@ void input_handle(GameState *state)
 	foreground = (GetForegroundWindow() == GetHWnd());
 
 	if (state->phase == PHASE_PLAYING) {
-		for (i = 0; i < 4; i++) {
+		for (i = 0; i < 8; i++) {
 			if (poll_key_edge(play_keys[i], foreground))
 				handle_playing(state, play_keys[i]);
 		}
 	} else if (state->phase == PHASE_CLEARED) {
-		for (i = 0; i < 3; i++) {
+		for (i = 0; i < 9; i++) {
 			if (poll_key_edge(clear_keys[i], foreground))
 				handle_cleared(state, clear_keys[i]);
 		}
