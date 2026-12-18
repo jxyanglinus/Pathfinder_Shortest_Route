@@ -1,5 +1,6 @@
 #include <graphics.h>
 #include <windows.h>
+#include <math.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -22,9 +23,13 @@
 #define COL_END         RGB(216, 174, 80)
 #define COL_END_MARKER  RGB(214, 82, 82)
 #define COL_COIN        RGB(240, 196, 72)
+#define COL_COIN_BACK   RGB(212, 168, 58)
 #define COL_COIN_HI     RGB(255, 226, 132)
 #define COL_COIN_LO     RGB(170, 118, 30)
 #define COL_COIN_TEXT   RGB(104, 68, 14)
+
+#define COIN_SPIN_PERIOD_MS 2000.0
+#define COIN_PI 3.14159265358979323846
 #define COL_TEXT        RGB(214, 220, 232)
 #define COL_TEXT_DIM    RGB(130, 138, 156)
 #define COL_ACCENT      RGB(96, 206, 255)
@@ -48,7 +53,16 @@ static void text_center(int cx, int y, const char *text)
 	outtextxy(cx - textwidth(text) / 2, y, text);
 }
 
-/* 圆形金币：外圈描边、内圈高光，中间为美刀符号 */
+static COLORREF mix_color(COLORREF a, COLORREF b, double t)
+{
+	int r = (int)(GetRValue(a) * (1.0 - t) + GetRValue(b) * t + 0.5);
+	int g = (int)(GetGValue(a) * (1.0 - t) + GetGValue(b) * t + 0.5);
+	int bl = (int)(GetBValue(a) * (1.0 - t) + GetBValue(b) * t + 0.5);
+
+	return RGB(r, g, bl);
+}
+
+/* 圆形金币：外圈描边、内圈高光，中间为美刀符号（静态，用于侧边栏） */
 static void draw_coin(int cx, int cy, int radius)
 {
 	setlinestyle(PS_SOLID, 2);
@@ -63,6 +77,138 @@ static void draw_coin(int cx, int cy, int radius)
 	ui_font(radius * 3 / 2, FW_BOLD);
 	settextcolor(COL_COIN_TEXT);
 	outtextxy(cx - textwidth("$") / 2, cy - textheight("$") / 2, "$");
+}
+
+/* 用 GDI 把美刀符号水平镜像绘制到金币背面，背景填充为币面颜色 */
+static void draw_dollar_mirrored(int cx, int cy, int height, COLORREF fg, COLORREF bg)
+{
+	HDC screen = GetImageHDC(NULL);
+	HDC mem;
+	HBITMAP bmp;
+	HGDIOBJ old_bmp, old_font;
+	HFONT font;
+	LOGFONT lf;
+	SIZE sz;
+	HBRUSH brush;
+	RECT rc;
+	int tw, th;
+
+	if (screen == NULL)
+		return;
+
+	ZeroMemory(&lf, sizeof(lf));
+	lf.lfHeight = height;
+	lf.lfWeight = FW_BOLD;
+	lf.lfCharSet = GB2312_CHARSET;
+	lf.lfQuality = NONANTIALIASED_QUALITY;
+	strcpy(lf.lfFaceName, "微软雅黑");
+	font = CreateFontIndirectA(&lf);
+	if (font == NULL)
+		return;
+
+	mem = CreateCompatibleDC(screen);
+	if (mem == NULL) {
+		DeleteObject(font);
+		return;
+	}
+
+	old_font = SelectObject(mem, font);
+	GetTextExtentPoint32A(mem, "$", 1, &sz);
+	tw = sz.cx + 4;
+	th = sz.cy + 4;
+
+	bmp = CreateCompatibleBitmap(screen, tw, th);
+	if (bmp == NULL) {
+		SelectObject(mem, old_font);
+		DeleteObject(font);
+		DeleteDC(mem);
+		return;
+	}
+	old_bmp = SelectObject(mem, bmp);
+
+	rc.left = 0;
+	rc.top = 0;
+	rc.right = tw;
+	rc.bottom = th;
+	brush = CreateSolidBrush(bg);
+	FillRect(mem, &rc, brush);
+	DeleteObject(brush);
+
+	SetBkMode(mem, TRANSPARENT);
+	SetTextColor(mem, fg);
+	TextOutA(mem, 2, 2, "$", 1);
+
+	/* 负宽度实现水平镜像，使背面符号与正面方向相反 */
+	StretchBlt(screen, cx + tw / 2, cy - th / 2, -tw, th, mem, 0, 0, tw, th, SRCCOPY);
+
+	SelectObject(mem, old_bmp);
+	DeleteObject(bmp);
+	SelectObject(mem, old_font);
+	DeleteObject(font);
+	DeleteDC(mem);
+}
+
+/* 地图上的金币：绕竖直轴做立体翻转。angle 增大时左缘先转向观察者，
+   即从上方俯视的逆时针方向；转到侧面时露出金币厚度并收窄 */
+static void draw_coin_spin(int cx, int cy, int radius, double angle)
+{
+	double c = cos(angle);
+	double s = sin(angle);
+	double ac = fabs(c);
+	int w = (int)(radius * ac + 0.5);
+	int ring_w;
+	int thickness = 4;
+	int face_dx;
+	int face_x;
+	int back_x;
+	double face_t;
+
+	if (w < 1)
+		w = 1;
+
+	/* 正对观察者的面与背面在水平方向错开，露出侧边厚度 */
+	face_dx = (int)(s * thickness / 2.0 + (c >= 0 ? 0.5 : -0.5));
+	face_x = cx + face_dx;
+	back_x = cx - face_dx;
+
+	setlinestyle(PS_SOLID, 2);
+	setfillcolor(COL_COIN_LO);
+	setlinecolor(COL_COIN_LO);
+	solidellipse(back_x - w, cy - radius, back_x + w, cy + radius);
+	if (face_x > back_x)
+		solidrectangle(back_x, cy - radius, face_x, cy + radius);
+	else if (face_x < back_x)
+		solidrectangle(face_x, cy - radius, back_x, cy + radius);
+
+	/* 可见面：背面比正面略暗，翻转时呈现明暗变化 */
+	face_t = ac * (c >= 0 ? 1.0 : 0.85);
+	setfillcolor(mix_color(COL_COIN_BACK, COL_COIN, face_t));
+	setlinecolor(COL_COIN_LO);
+	solidellipse(face_x - w, cy - radius, face_x + w, cy + radius);
+	ellipse(face_x - w, cy - radius, face_x + w, cy + radius);
+
+	if (w >= 3) {
+		ring_w = (int)((radius - 4) * ac + 0.5);
+		if (ring_w < 1)
+			ring_w = 1;
+		setlinecolor(mix_color(COL_COIN_LO, COL_COIN_HI, face_t));
+		ellipse(face_x - ring_w, cy - (radius - 4), face_x + ring_w, cy + (radius - 4));
+	}
+
+	/* 美刀符号随币面收窄逐渐淡出，接近侧面时隐藏，避免溢出币面；
+	   背面朝向观察者时符号水平镜像，呈现翻转后的样子 */
+	if (w >= radius * 0.45) {
+		COLORREF text_color = mix_color(COL_COIN, COL_COIN_TEXT, face_t);
+		COLORREF face_color = mix_color(COL_COIN_BACK, COL_COIN, face_t);
+
+		if (c >= 0) {
+			ui_font(radius * 3 / 2, FW_BOLD);
+			settextcolor(text_color);
+			outtextxy(face_x - textwidth("$") / 2, cy - textheight("$") / 2, "$");
+		} else {
+			draw_dollar_mirrored(face_x, cy, radius * 3 / 2, text_color, face_color);
+		}
+	}
 }
 
 static void draw_floor(int c, int r)
@@ -137,6 +283,8 @@ static void draw_end_marker(const GameState *state)
 
 static void draw_map(const GameState *state)
 {
+	DWORD now = GetTickCount();
+	double base_angle = 2.0 * COIN_PI * (double)(now % (DWORD)COIN_SPIN_PERIOD_MS) / COIN_SPIN_PERIOD_MS;
 	int r, c;
 
 	for (r = 0; r < ROWS; r++)
@@ -151,10 +299,14 @@ static void draw_map(const GameState *state)
 				draw_wall(c, r);
 
 	for (r = 0; r < ROWS; r++)
-		for (c = 0; c < COLS; c++)
-			if (state->map.tiles[r][c] == TILE_COIN)
-				draw_coin(c * CELL_SIZE + CELL_SIZE / 2,
-					r * CELL_SIZE + CELL_SIZE / 2, 16);
+		for (c = 0; c < COLS; c++) {
+			if (state->map.tiles[r][c] == TILE_COIN) {
+				/* 按行列错开相位，避免所有金币整齐划一地同步翻转 */
+				double phase = (double)((r * 5 + c * 11) % 16) * (2.0 * COIN_PI / 16.0);
+				draw_coin_spin(c * CELL_SIZE + CELL_SIZE / 2,
+					r * CELL_SIZE + CELL_SIZE / 2, 16, base_angle + phase);
+			}
+		}
 
 	/* 玩家站在起点上时不再重复绘制起点标记，避免外圈露出蓝框 */
 	if (state->player_col != state->map.start_col ||
