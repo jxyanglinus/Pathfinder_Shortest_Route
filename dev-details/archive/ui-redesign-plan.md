@@ -1,5 +1,7 @@
 # UI 改造方案：居中镜头、右上角气泡与圆环背包
 
+> 归档说明：本文档为 UI 改造阶段的历史方案与验收记录，相关功能已实现并纳入现行规范 [../project_description.md](../project_description.md)。本文仅作存档，不再维护。
+
 本文档描述在 `feat/backpack-ring` 基础上进行 UI 改造的完整方案。当前阶段只落方案，不改代码；实现完成后同步更新 `project_description.md` 与 `item-system.md`。
 
 ## 1. 目标与范围
