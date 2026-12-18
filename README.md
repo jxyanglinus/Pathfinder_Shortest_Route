@@ -82,7 +82,8 @@ cmake --build build
 ```text
 Pathfinder_Shortest_Route/
 ├── CMakeLists.txt        构建配置
-├── project_description.md 完整规格说明
+├── dev-details/          项目文档
+│   └── project_description.md 完整规格说明
 ├── include/              头文件
 ├── src/                  源代码
 ├── maps/                 地图资源，构建时复制到 build/maps
@@ -91,4 +92,4 @@ Pathfinder_Shortest_Route/
 
 ## 文档
 
-完整的功能规格、校验规则与开发约束见 [project_description.md](project_description.md)。
+完整的功能规格、校验规则与开发约束见 [project_description.md](dev-details/project_description.md)。
