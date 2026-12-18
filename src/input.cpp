@@ -44,6 +44,20 @@ static void get_mouse_pos(int *mx, int *my)
 	*my = (int)pt.y;
 }
 
+static void start_gray_open(GameState *state, double from)
+{
+	state->gray_trans = GRAY_TRANS_OPENING;
+	state->gray_trans_from = from;
+	state->gray_trans_start = GetTickCount();
+}
+
+static void start_gray_close(GameState *state, double from)
+{
+	state->gray_trans = GRAY_TRANS_CLOSING;
+	state->gray_trans_from = from;
+	state->gray_trans_start = GetTickCount();
+}
+
 void game_reset(GameState *state)
 {
 	int r, c;
@@ -71,6 +85,9 @@ void game_reset(GameState *state)
 	state->portal_hover_col = -1;
 	state->portal_hover_row = -1;
 	state->notice_until = 0;
+	state->gray_trans = GRAY_TRANS_NONE;
+	state->gray_trans_start = 0;
+	state->gray_trans_from = 0.0;
 
 	s_mouse_pressed = -1;
 	s_slot_pressed = -1;
@@ -181,6 +198,8 @@ static void use_slot_item(GameState *state, int slot)
 		state->portal_hover_row = -1;
 		state->backpack_open = 0;
 		state->selected_slot = -1;
+		state->gray_trans = GRAY_TRANS_NONE;
+		state->gray_trans_from = 0.0;
 		s_tab_locked = 1;
 		s_slot_pressed = -1;
 		s_discard_pressed = -1;
@@ -214,8 +233,12 @@ static void do_portal(GameState *state, int c, int r)
 	state->portal_pending_slot = -1;
 	state->portal_hover_col = -1;
 	state->portal_hover_row = -1;
+	state->backpack_open = 0;
+	state->selected_slot = -1;
 	s_target_pressed_col = -1;
 	s_target_pressed_row = -1;
+	/* 传送成功后退出道具模式，复用同心圆收缩过渡恢复彩色 */
+	start_gray_close(state, GRAY_MAX_RADIUS);
 
 	if (state->map.tiles[r][c] == TILE_END) {
 		state->choice = CHOICE_RESTART;
@@ -236,6 +259,16 @@ static void cancel_portal(GameState *state)
 	state->portal_hover_row = -1;
 	s_target_pressed_col = -1;
 	s_target_pressed_row = -1;
+
+	/* 取消选点：仍按住 Tab 时回到圆环并保持全屏黑白，否则从全屏收缩恢复彩色 */
+	if ((GetAsyncKeyState(VK_TAB) & 0x8000) != 0) {
+		state->backpack_open = 1;
+		state->gray_trans = GRAY_TRANS_NONE;
+		state->gray_trans_from = 0.0;
+	} else {
+		state->backpack_open = 0;
+		start_gray_close(state, GRAY_MAX_RADIUS);
+	}
 }
 
 static void handle_playing(GameState *state, int vk)
@@ -332,10 +365,12 @@ static void handle_play_mouse(GameState *state, const ExMessage *msg)
 	int slot;
 
 	if (state->portal_targeting) {
-		int c = msg->x / CELL_SIZE;
-		int r = msg->y / CELL_SIZE;
-		int in_map = (msg->x >= 0 && msg->x < MAP_PIXEL_W &&
-			msg->y >= 0 && msg->y < MAP_PIXEL_H);
+		int map_x = msg->x - camera_offset_x(state);
+		int map_y = msg->y - camera_offset_y(state);
+		int in_map = (map_x >= 0 && map_x < MAP_PIXEL_W &&
+			map_y >= 0 && map_y < MAP_PIXEL_H);
+		int c = in_map ? map_x / CELL_SIZE : -1;
+		int r = in_map ? map_y / CELL_SIZE : -1;
 
 		if (msg->message == WM_LBUTTONDOWN) {
 			if (in_map && portal_target_valid(state, c, r)) {
@@ -364,7 +399,7 @@ static void handle_play_mouse(GameState *state, const ExMessage *msg)
 		return;
 	}
 
-	slot = backpack_hit_slot(msg->x, msg->y, state->player_col, state->player_row);
+	slot = backpack_hit_slot(msg->x, msg->y);
 
 	if (msg->message == WM_LBUTTONDOWN) {
 		s_slot_pressed = slot;
@@ -413,25 +448,59 @@ void input_handle(GameState *state)
 
 	if (state->phase == PHASE_PLAYING) {
 		int tab_down = foreground && (GetAsyncKeyState(VK_TAB) & 0x8000) != 0;
+		int closing;
 
-		if (!tab_down) {
+		if (state->gray_trans == GRAY_TRANS_CLOSING && !gray_transition_closing(state)) {
+			state->gray_trans = GRAY_TRANS_NONE;
+			state->gray_trans_from = 0.0;
+		}
+		closing = gray_transition_closing(state);
+
+		if (state->portal_targeting) {
+			if (!tab_down)
+				s_tab_locked = 0;
+		} else if (closing) {
+			/* 收起过渡期间锁定移动、拾取与圆环交互；再次按 Tab 可从当前半径反向扩散 */
+			if (!tab_down) {
+				s_tab_locked = 0;
+			} else if (!s_tab_locked) {
+				start_gray_open(state, gray_transition_radius(state));
+				state->backpack_open = 1;
+				closing = 0;
+			}
+		} else if (tab_down) {
+			if (!s_tab_locked && !state->backpack_open) {
+				double from = (state->gray_trans == GRAY_TRANS_OPENING)
+					? gray_transition_radius(state) : GRAY_RING_RADIUS;
+				start_gray_open(state, from);
+				state->backpack_open = 1;
+			}
+		} else {
 			s_tab_locked = 0;
-			state->backpack_open = 0;
-			state->selected_slot = -1;
-			s_slot_pressed = -1;
-			s_discard_pressed = -1;
-		} else if (!s_tab_locked && !state->portal_targeting) {
-			state->backpack_open = 1;
+			if (state->backpack_open) {
+				double from = (state->gray_trans == GRAY_TRANS_OPENING)
+					? gray_transition_radius(state) : GRAY_MAX_RADIUS;
+				state->backpack_open = 0;
+				state->selected_slot = -1;
+				s_slot_pressed = -1;
+				s_discard_pressed = -1;
+				start_gray_close(state, from);
+				closing = 1;
+			}
 		}
 
 		get_mouse_pos(&mx, &my);
 
 		if (state->portal_targeting) {
+			int map_x = mx - camera_offset_x(state);
+			int map_y = my - camera_offset_y(state);
+
 			state->backpack_open = 0;
 			state->selected_slot = -1;
-			if (mx >= 0 && mx < MAP_PIXEL_W && my >= 0 && my < MAP_PIXEL_H) {
-				int c = mx / CELL_SIZE;
-				int r = my / CELL_SIZE;
+			if (map_x >= 0 && map_x < MAP_PIXEL_W &&
+				map_y >= 0 && map_y < MAP_PIXEL_H) {
+				int c = map_x / CELL_SIZE;
+				int r = map_y / CELL_SIZE;
 
 				if (portal_target_valid(state, c, r)) {
 					state->portal_hover_col = c;
@@ -448,16 +517,17 @@ void input_handle(GameState *state)
 			if (poll_key_edge(VK_ESCAPE, foreground))
 				cancel_portal(state);
 		} else if (state->backpack_open) {
-			state->selected_slot = backpack_hit_slot(mx, my,
-				state->player_col, state->player_row);
+			state->selected_slot = backpack_hit_slot(mx, my);
 		} else {
 			state->selected_slot = -1;
-			for (i = 0; i < 8; i++) {
-				if (poll_key_edge(play_keys[i], foreground))
-					handle_playing(state, play_keys[i]);
+			if (!closing && !gray_transition_closing(state)) {
+				for (i = 0; i < 8; i++) {
+					if (poll_key_edge(play_keys[i], foreground))
+						handle_playing(state, play_keys[i]);
+				}
+				if (poll_key_edge('F', foreground))
+					try_pickup(state);
 			}
-			if (poll_key_edge('F', foreground))
-				try_pickup(state);
 		}
 	} else if (state->phase == PHASE_CLEARED) {
 		for (i = 0; i < 9; i++) {

@@ -1,6 +1,9 @@
 #ifndef GAME_H
 #define GAME_H
 
+#include <windows.h>
+#include <math.h>
+
 /* 地图与窗口尺寸（格数 / 像素） */
 #define COLS        16
 #define ROWS        16
@@ -8,9 +11,14 @@
 
 #define MAP_PIXEL_W (COLS * CELL_SIZE)
 #define MAP_PIXEL_H (ROWS * CELL_SIZE)
-#define PANEL_W     400
-#define WIN_W       (MAP_PIXEL_W + PANEL_W)
-#define WIN_H       MAP_PIXEL_H
+#define WIN_W       1200
+#define WIN_H       800
+
+/* 黑白同心圆过渡：圆心为屏幕中心，从圆环外缘扩散到覆盖窗口四角 */
+#define GRAY_RING_RADIUS 73.0
+#define GRAY_MAX_RADIUS  722.0
+#define GRAY_OPEN_MS     320
+#define GRAY_CLOSE_MS    260
 
 /* 地图文件中的网格字符 */
 #define TILE_EMPTY  '0'
@@ -64,6 +72,13 @@ typedef enum {
 	FACE_RIGHT
 } Facing;
 
+/* 背景黑白过渡状态 */
+typedef enum {
+	GRAY_TRANS_NONE = 0,
+	GRAY_TRANS_OPENING,
+	GRAY_TRANS_CLOSING
+} GrayTransition;
+
 /* 全局游戏状态 */
 typedef struct {
 	MapData map;
@@ -85,7 +100,65 @@ typedef struct {
 	int portal_hover_col;
 	int portal_hover_row;
 	unsigned long notice_until;
+	int gray_trans;
+	unsigned long gray_trans_start;
+	double gray_trans_from;
 } GameState;
+
+/* 镜头偏移：玩家所在格像素中心对齐窗口中心，地图世界坐标加偏移即屏幕坐标 */
+static int camera_offset_x(const GameState *state)
+{
+	return WIN_W / 2 - (state->player_col * CELL_SIZE + CELL_SIZE / 2);
+}
+
+static int camera_offset_y(const GameState *state)
+{
+	return WIN_H / 2 - (state->player_row * CELL_SIZE + CELL_SIZE / 2);
+}
+
+/* 当前过渡半径：打开时从起始半径缓出到全屏，收起时从起始半径平滑收缩回圆环外缘 */
+static double gray_transition_radius(const GameState *state)
+{
+	double from = state->gray_trans_from;
+	double to;
+	double t;
+	double eased;
+	unsigned long elapsed;
+	int duration;
+
+	if (state->gray_trans == GRAY_TRANS_OPENING) {
+		to = GRAY_MAX_RADIUS;
+		duration = GRAY_OPEN_MS;
+	} else if (state->gray_trans == GRAY_TRANS_CLOSING) {
+		to = GRAY_RING_RADIUS;
+		duration = GRAY_CLOSE_MS;
+	} else {
+		return 0.0;
+	}
+
+	elapsed = (unsigned long)(GetTickCount() - state->gray_trans_start);
+	t = (double)elapsed / (double)duration;
+	if (t < 0.0)
+		t = 0.0;
+	if (t > 1.0)
+		t = 1.0;
+
+	if (state->gray_trans == GRAY_TRANS_OPENING) {
+		double u = 1.0 - t;
+		eased = 1.0 - u * u * u;
+	} else {
+		eased = t * t * (3.0 - 2.0 * t);
+	}
+
+	return from + eased * (to - from);
+}
+
+/* 收起过渡是否仍在进行，用于锁定移动、拾取与圆环交互 */
+static int gray_transition_closing(const GameState *state)
+{
+	return state->gray_trans == GRAY_TRANS_CLOSING &&
+		(unsigned long)(GetTickCount() - state->gray_trans_start) < GRAY_CLOSE_MS;
+}
 
 static int tile_to_item(char ch)
 {
