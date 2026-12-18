@@ -12,6 +12,17 @@ static unsigned char s_key_prev[256];
 /* 记录鼠标左键按下时命中的按钮，用于抬起时判断是否仍在同一按钮上 */
 static int s_mouse_pressed = -1;
 
+/* 圆环背包：左右键按下时命中的槽位，用于抬起时判断是否仍在同一槽位 */
+static int s_slot_pressed = -1;
+static int s_discard_pressed = -1;
+
+/* 传送门选点：左键按下时命中的目标格 */
+static int s_target_pressed_col = -1;
+static int s_target_pressed_row = -1;
+
+/* 传送门选点期间锁住 Tab，避免选点结束后因 Tab 仍按住而立刻重新打开背包 */
+static int s_tab_locked = 0;
+
 static int poll_key_edge(int vk, int foreground)
 {
 	int raw = (GetAsyncKeyState(vk) & 0x8000) != 0;
@@ -21,9 +32,22 @@ static int poll_key_edge(int vk, int foreground)
 	return edge;
 }
 
+static void get_mouse_pos(int *mx, int *my)
+{
+	POINT pt;
+
+	pt.x = 0;
+	pt.y = 0;
+	GetCursorPos(&pt);
+	ScreenToClient(GetHWnd(), &pt);
+	*mx = (int)pt.x;
+	*my = (int)pt.y;
+}
+
 void game_reset(GameState *state)
 {
 	int r, c;
+	int i;
 
 	for (r = 0; r < ROWS; r++)
 		for (c = 0; c < COLS; c++)
@@ -36,6 +60,43 @@ void game_reset(GameState *state)
 	state->coins_collected = 0;
 	state->choice = CHOICE_RESTART;
 	state->phase = PHASE_PLAYING;
+
+	for (i = 0; i < BACKPACK_SLOTS; i++)
+		state->backpack[i] = ITEM_NONE;
+	state->magnet_uses = 0;
+	state->selected_slot = -1;
+	state->backpack_open = 0;
+	state->portal_targeting = 0;
+	state->portal_pending_slot = -1;
+	state->portal_hover_col = -1;
+	state->portal_hover_row = -1;
+	state->notice_until = 0;
+
+	s_mouse_pressed = -1;
+	s_slot_pressed = -1;
+	s_discard_pressed = -1;
+	s_target_pressed_col = -1;
+	s_target_pressed_row = -1;
+	s_tab_locked = 0;
+}
+
+static int find_empty_slot(const GameState *state)
+{
+	int i;
+
+	for (i = 0; i < BACKPACK_SLOTS; i++)
+		if (state->backpack[i] == ITEM_NONE)
+			return i;
+
+	return -1;
+}
+
+static void collect_coin_at(GameState *state, int c, int r)
+{
+	if (state->map.tiles[r][c] == TILE_COIN) {
+		state->map.tiles[r][c] = TILE_EMPTY;
+		state->coins_collected++;
+	}
 }
 
 static void try_move(GameState *state, int dc, int dr)
@@ -53,15 +114,128 @@ static void try_move(GameState *state, int dc, int dr)
 	state->player_row = nr;
 	state->steps++;
 
-	if (state->map.tiles[nr][nc] == TILE_COIN) {
-		state->map.tiles[nr][nc] = TILE_EMPTY;
-		state->coins_collected++;
-	}
+	collect_coin_at(state, nc, nr);
 
 	if (state->map.tiles[nr][nc] == TILE_END) {
 		state->choice = CHOICE_RESTART;
 		state->phase = PHASE_CLEARED;
+		state->backpack_open = 0;
+		state->selected_slot = -1;
 	}
+}
+
+static void try_pickup(GameState *state)
+{
+	int item = tile_to_item(state->map.tiles[state->player_row][state->player_col]);
+	int slot;
+
+	if (item == ITEM_NONE)
+		return;
+
+	slot = find_empty_slot(state);
+	if (slot < 0) {
+		state->notice_until = GetTickCount() + 1500;
+		return;
+	}
+
+	state->backpack[slot] = item;
+	state->map.tiles[state->player_row][state->player_col] = TILE_EMPTY;
+	state->notice_until = 0;
+}
+
+static void use_magnet(GameState *state)
+{
+	int side = 5 + state->magnet_uses;
+	int half_low = side / 2;
+	int half_high = side - 1 - half_low;
+	int dr, dc;
+
+	for (dr = -half_low; dr <= half_high; dr++)
+		for (dc = -half_low; dc <= half_high; dc++) {
+			int c = state->player_col + dc;
+			int r = state->player_row + dr;
+
+			if (c < 0 || c >= COLS || r < 0 || r >= ROWS)
+				continue;
+			collect_coin_at(state, c, r);
+		}
+
+	state->magnet_uses++;
+}
+
+static void use_slot_item(GameState *state, int slot)
+{
+	int item = state->backpack[slot];
+
+	if (item == ITEM_NONE)
+		return;
+
+	if (item == ITEM_MAGNET) {
+		use_magnet(state);
+		state->backpack[slot] = ITEM_NONE;
+	} else if (item == ITEM_PORTAL) {
+		state->backpack[slot] = ITEM_NONE;
+		state->portal_pending_slot = slot;
+		state->portal_targeting = 1;
+		state->portal_hover_col = -1;
+		state->portal_hover_row = -1;
+		state->backpack_open = 0;
+		state->selected_slot = -1;
+		s_tab_locked = 1;
+		s_slot_pressed = -1;
+		s_discard_pressed = -1;
+	}
+}
+
+/* 丢弃到玩家当前所站空地；不在空地时静默忽略 */
+static void discard_slot_item(GameState *state, int slot)
+{
+	int item = state->backpack[slot];
+
+	if (item == ITEM_NONE)
+		return;
+
+	if (state->map.tiles[state->player_row][state->player_col] != TILE_EMPTY)
+		return;
+
+	state->map.tiles[state->player_row][state->player_col] = item_to_tile(item);
+	state->backpack[slot] = ITEM_NONE;
+}
+
+static void do_portal(GameState *state, int c, int r)
+{
+	state->player_col = c;
+	state->player_row = r;
+	state->steps++;
+
+	collect_coin_at(state, c, r);
+
+	state->portal_targeting = 0;
+	state->portal_pending_slot = -1;
+	state->portal_hover_col = -1;
+	state->portal_hover_row = -1;
+	s_target_pressed_col = -1;
+	s_target_pressed_row = -1;
+
+	if (state->map.tiles[r][c] == TILE_END) {
+		state->choice = CHOICE_RESTART;
+		state->phase = PHASE_CLEARED;
+	}
+}
+
+static void cancel_portal(GameState *state)
+{
+	int slot = state->portal_pending_slot;
+
+	if (slot >= 0 && slot < BACKPACK_SLOTS && state->backpack[slot] == ITEM_NONE)
+		state->backpack[slot] = ITEM_PORTAL;
+
+	state->portal_targeting = 0;
+	state->portal_pending_slot = -1;
+	state->portal_hover_col = -1;
+	state->portal_hover_row = -1;
+	s_target_pressed_col = -1;
+	s_target_pressed_row = -1;
 }
 
 static void handle_playing(GameState *state, int vk)
@@ -152,6 +326,63 @@ static void handle_mouse(GameState *state, const ExMessage *msg)
 	}
 }
 
+/* 游玩阶段的鼠标交互：圆环背包的悬停/使用/丢弃，以及传送门选点 */
+static void handle_play_mouse(GameState *state, const ExMessage *msg)
+{
+	int slot;
+
+	if (state->portal_targeting) {
+		int c = msg->x / CELL_SIZE;
+		int r = msg->y / CELL_SIZE;
+		int in_map = (msg->x >= 0 && msg->x < MAP_PIXEL_W &&
+			msg->y >= 0 && msg->y < MAP_PIXEL_H);
+
+		if (msg->message == WM_LBUTTONDOWN) {
+			if (in_map && portal_target_valid(state, c, r)) {
+				s_target_pressed_col = c;
+				s_target_pressed_row = r;
+			} else {
+				s_target_pressed_col = -1;
+				s_target_pressed_row = -1;
+			}
+		} else if (msg->message == WM_LBUTTONUP) {
+			if (s_target_pressed_col >= 0 && in_map &&
+				c == s_target_pressed_col && r == s_target_pressed_row &&
+				portal_target_valid(state, c, r))
+				do_portal(state, c, r);
+			s_target_pressed_col = -1;
+			s_target_pressed_row = -1;
+		} else if (msg->message == WM_RBUTTONDOWN) {
+			cancel_portal(state);
+		}
+		return;
+	}
+
+	if (!state->backpack_open) {
+		s_slot_pressed = -1;
+		s_discard_pressed = -1;
+		return;
+	}
+
+	slot = backpack_hit_slot(msg->x, msg->y, state->player_col, state->player_row);
+
+	if (msg->message == WM_LBUTTONDOWN) {
+		s_slot_pressed = slot;
+		if (slot >= 0)
+			state->selected_slot = slot;
+	} else if (msg->message == WM_LBUTTONUP) {
+		if (s_slot_pressed >= 0 && slot == s_slot_pressed)
+			use_slot_item(state, slot);
+		s_slot_pressed = -1;
+	} else if (msg->message == WM_RBUTTONDOWN) {
+		s_discard_pressed = slot;
+	} else if (msg->message == WM_RBUTTONUP) {
+		if (s_discard_pressed >= 0 && slot == s_discard_pressed)
+			discard_slot_item(state, slot);
+		s_discard_pressed = -1;
+	}
+}
+
 void input_handle(GameState *state)
 {
 	static const int play_keys[8] = {
@@ -165,10 +396,15 @@ void input_handle(GameState *state)
 	ExMessage msg;
 	int foreground;
 	int i;
+	int mx, my;
 
-	/* 抽取消息，保证 EasyX 窗口的消息队列正常流转，同时处理结算框的鼠标交互 */
-	while (peekmessage(&msg, EX_MOUSE | EX_KEY))
-		handle_mouse(state, &msg);
+	/* 抽取消息，保证 EasyX 窗口的消息队列正常流转，同时处理鼠标交互 */
+	while (peekmessage(&msg, EX_MOUSE | EX_KEY)) {
+		if (state->phase == PHASE_CLEARED)
+			handle_mouse(state, &msg);
+		else if (state->phase == PHASE_PLAYING)
+			handle_play_mouse(state, &msg);
+	}
 
 	if (state->phase != PHASE_CLEARED)
 		s_mouse_pressed = -1;
@@ -176,9 +412,52 @@ void input_handle(GameState *state)
 	foreground = (GetForegroundWindow() == GetHWnd());
 
 	if (state->phase == PHASE_PLAYING) {
-		for (i = 0; i < 8; i++) {
-			if (poll_key_edge(play_keys[i], foreground))
-				handle_playing(state, play_keys[i]);
+		int tab_down = foreground && (GetAsyncKeyState(VK_TAB) & 0x8000) != 0;
+
+		if (!tab_down) {
+			s_tab_locked = 0;
+			state->backpack_open = 0;
+			state->selected_slot = -1;
+			s_slot_pressed = -1;
+			s_discard_pressed = -1;
+		} else if (!s_tab_locked && !state->portal_targeting) {
+			state->backpack_open = 1;
+		}
+
+		get_mouse_pos(&mx, &my);
+
+		if (state->portal_targeting) {
+			state->backpack_open = 0;
+			state->selected_slot = -1;
+			if (mx >= 0 && mx < MAP_PIXEL_W && my >= 0 && my < MAP_PIXEL_H) {
+				int c = mx / CELL_SIZE;
+				int r = my / CELL_SIZE;
+
+				if (portal_target_valid(state, c, r)) {
+					state->portal_hover_col = c;
+					state->portal_hover_row = r;
+				} else {
+					state->portal_hover_col = -1;
+					state->portal_hover_row = -1;
+				}
+			} else {
+				state->portal_hover_col = -1;
+				state->portal_hover_row = -1;
+			}
+
+			if (poll_key_edge(VK_ESCAPE, foreground))
+				cancel_portal(state);
+		} else if (state->backpack_open) {
+			state->selected_slot = backpack_hit_slot(mx, my,
+				state->player_col, state->player_row);
+		} else {
+			state->selected_slot = -1;
+			for (i = 0; i < 8; i++) {
+				if (poll_key_edge(play_keys[i], foreground))
+					handle_playing(state, play_keys[i]);
+			}
+			if (poll_key_edge('F', foreground))
+				try_pickup(state);
 		}
 	} else if (state->phase == PHASE_CLEARED) {
 		for (i = 0; i < 9; i++) {

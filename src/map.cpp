@@ -108,10 +108,14 @@ static int format_lines(const char *buf, long size, char lines[MAX_LINES][MAX_LI
 	return line_count;
 }
 
-/* 从起点四方向搜索，判断终点与所有金币是否都可达 */
+/* 从起点四方向搜索，判断终点、所有金币与道具是否都可达。
+   地图上存在传送门时，拾取后可从任意可达格向周围 5x5 传送一次，
+   因此用固定点迭代把传送门带来的新可达区域并入 visited */
 static int is_reachable(char tiles[ROWS][COLS], int sc, int sr, int ec, int er)
 {
 	static int visited[ROWS][COLS];
+	static int old_visited[ROWS][COLS];
+	static int portal_used[ROWS][COLS];
 	static int que_c[ROWS * COLS];
 	static int que_r[ROWS * COLS];
 	static const int dir_c[4] = { 1, -1, 0, 0 };
@@ -119,10 +123,13 @@ static int is_reachable(char tiles[ROWS][COLS], int sc, int sr, int ec, int er)
 	int head = 0;
 	int tail = 0;
 	int r, c, k;
+	int changed;
 
 	for (r = 0; r < ROWS; r++)
-		for (c = 0; c < COLS; c++)
+		for (c = 0; c < COLS; c++) {
 			visited[r][c] = 0;
+			portal_used[r][c] = 0;
+		}
 
 	que_c[tail] = sc;
 	que_r[tail] = sr;
@@ -152,13 +159,61 @@ static int is_reachable(char tiles[ROWS][COLS], int sc, int sr, int ec, int er)
 		}
 	}
 
+	/* 每次消耗一枚已可达的传送门，把当前可达区域周围的 5x5 非墙格并入 */
+	changed = 1;
+	while (changed) {
+		int pr = -1, pc = -1;
+
+		changed = 0;
+		for (r = 0; r < ROWS && pr < 0; r++)
+			for (c = 0; c < COLS; c++) {
+				if (tiles[r][c] == TILE_PORTAL && visited[r][c] && !portal_used[r][c]) {
+					pr = r;
+					pc = c;
+					break;
+				}
+			}
+
+		if (pr < 0)
+			break;
+
+		portal_used[pr][pc] = 1;
+		changed = 1;
+		for (r = 0; r < ROWS; r++)
+			for (c = 0; c < COLS; c++)
+				old_visited[r][c] = visited[r][c];
+
+		for (r = 0; r < ROWS; r++)
+			for (c = 0; c < COLS; c++) {
+				int dr, dc;
+
+				if (!old_visited[r][c])
+					continue;
+				for (dr = -2; dr <= 2; dr++)
+					for (dc = -2; dc <= 2; dc++) {
+						int nr = r + dr;
+						int nc = c + dc;
+
+						if (nc < 0 || nc >= COLS || nr < 0 || nr >= ROWS)
+							continue;
+						if (tiles[nr][nc] == TILE_WALL)
+							continue;
+						visited[nr][nc] = 1;
+					}
+			}
+	}
+
 	if (!visited[er][ec])
 		return 0;
 
 	for (r = 0; r < ROWS; r++)
-		for (c = 0; c < COLS; c++)
+		for (c = 0; c < COLS; c++) {
 			if (tiles[r][c] == TILE_COIN && !visited[r][c])
 				return 0;
+			if ((tiles[r][c] == TILE_PORTAL || tiles[r][c] == TILE_MAGNET) &&
+				!visited[r][c])
+				return 0;
+		}
 
 	return 1;
 }
@@ -206,7 +261,8 @@ MapStatus map_load(MapData *map)
 				er = r;
 			} else if (ch == TILE_COIN) {
 				coin_count++;
-			} else if (ch != TILE_EMPTY && ch != TILE_WALL) {
+			} else if (ch != TILE_EMPTY && ch != TILE_WALL &&
+				ch != TILE_PORTAL && ch != TILE_MAGNET) {
 				return MAP_ERR_FORMAT;
 			}
 

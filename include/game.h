@@ -18,6 +18,14 @@
 #define TILE_START  'S'
 #define TILE_END    'E'
 #define TILE_COIN   'C'
+#define TILE_PORTAL 'T'
+#define TILE_MAGNET 'M'
+
+/* 道具类型与背包槽位 */
+#define BACKPACK_SLOTS 6
+#define ITEM_NONE      0
+#define ITEM_PORTAL    1
+#define ITEM_MAGNET    2
 
 /* 地图加载结果 */
 typedef enum {
@@ -68,6 +76,56 @@ typedef struct {
 	GamePhase phase;
 	int choice;
 	int quit;
+	int backpack[BACKPACK_SLOTS];
+	int magnet_uses;
+	int selected_slot;
+	int backpack_open;
+	int portal_targeting;
+	int portal_pending_slot;
+	int portal_hover_col;
+	int portal_hover_row;
+	unsigned long notice_until;
 } GameState;
+
+static int tile_to_item(char ch)
+{
+	if (ch == TILE_PORTAL)
+		return ITEM_PORTAL;
+	if (ch == TILE_MAGNET)
+		return ITEM_MAGNET;
+	return ITEM_NONE;
+}
+
+static char item_to_tile(int item)
+{
+	if (item == ITEM_PORTAL)
+		return TILE_PORTAL;
+	if (item == ITEM_MAGNET)
+		return TILE_MAGNET;
+	return TILE_EMPTY;
+}
+
+/* 传送门落点：以玩家为中心的 5x5 内、非墙体、地图内，且不能原地传送 */
+static int portal_target_valid(const GameState *state, int c, int r)
+{
+	int dc = c - state->player_col;
+	int dr = r - state->player_row;
+
+	if (dc < 0)
+		dc = -dc;
+	if (dr < 0)
+		dr = -dr;
+
+	if (dc > 2 || dr > 2)
+		return 0;
+	if (c < 0 || c >= COLS || r < 0 || r >= ROWS)
+		return 0;
+	if (state->map.tiles[r][c] == TILE_WALL)
+		return 0;
+	if (c == state->player_col && r == state->player_row)
+		return 0;
+
+	return 1;
+}
 
 #endif
