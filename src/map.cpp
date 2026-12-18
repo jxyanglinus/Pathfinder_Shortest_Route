@@ -108,7 +108,7 @@ static int format_lines(const char *buf, long size, char lines[MAX_LINES][MAX_LI
 	return line_count;
 }
 
-/* 从起点四方向搜索，判断终点是否可达 */
+/* 从起点四方向搜索，判断终点与所有金币是否都可达 */
 static int is_reachable(char tiles[ROWS][COLS], int sc, int sr, int ec, int er)
 {
 	static int visited[ROWS][COLS];
@@ -134,9 +134,6 @@ static int is_reachable(char tiles[ROWS][COLS], int sc, int sr, int ec, int er)
 		int cr = que_r[head];
 		head++;
 
-		if (cc == ec && cr == er)
-			return 1;
-
 		for (k = 0; k < 4; k++) {
 			int nc = cc + dir_c[k];
 			int nr = cr + dir_r[k];
@@ -155,7 +152,15 @@ static int is_reachable(char tiles[ROWS][COLS], int sc, int sr, int ec, int er)
 		}
 	}
 
-	return 0;
+	if (!visited[er][ec])
+		return 0;
+
+	for (r = 0; r < ROWS; r++)
+		for (c = 0; c < COLS; c++)
+			if (tiles[r][c] == TILE_COIN && !visited[r][c])
+				return 0;
+
+	return 1;
 }
 
 MapStatus map_load(MapData *map)
@@ -168,6 +173,7 @@ MapStatus map_load(MapData *map)
 	int line_count;
 	int start_count = 0;
 	int end_count = 0;
+	int coin_count = 0;
 	int sc = 0, sr = 0, ec = 0, er = 0;
 	int r, c;
 
@@ -198,6 +204,8 @@ MapStatus map_load(MapData *map)
 				end_count++;
 				ec = c;
 				er = r;
+			} else if (ch == TILE_COIN) {
+				coin_count++;
 			} else if (ch != TILE_EMPTY && ch != TILE_WALL) {
 				return MAP_ERR_FORMAT;
 			}
@@ -216,9 +224,12 @@ MapStatus map_load(MapData *map)
 	map->start_row = sr;
 	map->end_col = ec;
 	map->end_row = er;
+	map->coin_total = coin_count;
 	for (r = 0; r < ROWS; r++)
-		for (c = 0; c < COLS; c++)
+		for (c = 0; c < COLS; c++) {
 			map->tiles[r][c] = tiles[r][c];
+			map->original[r][c] = tiles[r][c];
+		}
 
 	return MAP_OK;
 }

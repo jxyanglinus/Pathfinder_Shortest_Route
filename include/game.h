@@ -17,6 +17,7 @@
 #define TILE_WALL   '1'
 #define TILE_START  'S'
 #define TILE_END    'E'
+#define TILE_COIN   'C'
 
 /* 地图加载结果 */
 typedef enum {
@@ -28,10 +29,12 @@ typedef enum {
 /* 地图数据，行列均从 0 开始，仅内部使用 */
 typedef struct {
 	char tiles[ROWS][COLS];
+	char original[ROWS][COLS];
 	int start_col;
 	int start_row;
 	int end_col;
 	int end_row;
+	int coin_total;
 } MapData;
 
 /* 游戏阶段 */
@@ -61,6 +64,7 @@ typedef struct {
 	int player_row;
 	int facing;
 	int steps;
+	int coins_collected;
 	GamePhase phase;
 	int choice;
 	int quit;

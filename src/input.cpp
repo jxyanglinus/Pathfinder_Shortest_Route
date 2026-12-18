@@ -19,10 +19,17 @@ static int poll_key_edge(int vk, int foreground)
 
 void game_reset(GameState *state)
 {
+	int r, c;
+
+	for (r = 0; r < ROWS; r++)
+		for (c = 0; c < COLS; c++)
+			state->map.tiles[r][c] = state->map.original[r][c];
+
 	state->player_col = state->map.start_col;
 	state->player_row = state->map.start_row;
 	state->facing = FACE_DOWN;
 	state->steps = 0;
+	state->coins_collected = 0;
 	state->choice = CHOICE_RESTART;
 	state->phase = PHASE_PLAYING;
 }
@@ -41,6 +48,11 @@ static void try_move(GameState *state, int dc, int dr)
 	state->player_col = nc;
 	state->player_row = nr;
 	state->steps++;
+
+	if (state->map.tiles[nr][nc] == TILE_COIN) {
+		state->map.tiles[nr][nc] = TILE_EMPTY;
+		state->coins_collected++;
+	}
 
 	if (state->map.tiles[nr][nc] == TILE_END) {
 		state->choice = CHOICE_RESTART;

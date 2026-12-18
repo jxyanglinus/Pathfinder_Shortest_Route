@@ -21,6 +21,10 @@
 #define COL_START       RGB(74, 134, 188)
 #define COL_END         RGB(216, 174, 80)
 #define COL_END_MARKER  RGB(214, 82, 82)
+#define COL_COIN        RGB(240, 196, 72)
+#define COL_COIN_HI     RGB(255, 226, 132)
+#define COL_COIN_LO     RGB(170, 118, 30)
+#define COL_COIN_TEXT   RGB(104, 68, 14)
 #define COL_TEXT        RGB(214, 220, 232)
 #define COL_TEXT_DIM    RGB(130, 138, 156)
 #define COL_ACCENT      RGB(96, 206, 255)
@@ -42,6 +46,23 @@ static void ui_font(int height, int weight)
 static void text_center(int cx, int y, const char *text)
 {
 	outtextxy(cx - textwidth(text) / 2, y, text);
+}
+
+/* 圆形金币：外圈描边、内圈高光，中间为美刀符号 */
+static void draw_coin(int cx, int cy, int radius)
+{
+	setlinestyle(PS_SOLID, 2);
+	setfillcolor(COL_COIN);
+	setlinecolor(COL_COIN_LO);
+	solidcircle(cx, cy, radius);
+	circle(cx, cy, radius);
+
+	setlinecolor(COL_COIN_HI);
+	circle(cx, cy, radius - 4);
+
+	ui_font(radius * 3 / 2, FW_BOLD);
+	settextcolor(COL_COIN_TEXT);
+	outtextxy(cx - textwidth("$") / 2, cy - textheight("$") / 2, "$");
 }
 
 static void draw_floor(int c, int r)
@@ -128,6 +149,12 @@ static void draw_map(const GameState *state)
 		for (c = 0; c < COLS; c++)
 			if (state->map.tiles[r][c] == TILE_WALL)
 				draw_wall(c, r);
+
+	for (r = 0; r < ROWS; r++)
+		for (c = 0; c < COLS; c++)
+			if (state->map.tiles[r][c] == TILE_COIN)
+				draw_coin(c * CELL_SIZE + CELL_SIZE / 2,
+					r * CELL_SIZE + CELL_SIZE / 2, 16);
 
 	/* 玩家站在起点上时不再重复绘制起点标记，避免外圈露出蓝框 */
 	if (state->player_col != state->map.start_col ||
@@ -229,8 +256,16 @@ static void draw_panel(const GameState *state)
 	snprintf(buf, sizeof(buf), "%d", state->steps);
 	draw_panel_item(tx, 92, "步数", buf, 54);
 
-	snprintf(buf, sizeof(buf), "%d × %d", COLS, ROWS);
-	draw_panel_item(tx, 252, "地图大小", buf, 38);
+	ui_font(22, FW_NORMAL);
+	settextcolor(COL_TEXT_DIM);
+	outtextxy(tx, 252, "金币收集");
+
+	draw_coin(tx + 18, 303, 16);
+	snprintf(buf, sizeof(buf), "%d / %d",
+		state->coins_collected, state->map.coin_total);
+	ui_font(38, FW_BOLD);
+	settextcolor(COL_TEXT);
+	outtextxy(tx + 46, 284, buf);
 
 	snprintf(buf, sizeof(buf), "(%d, %d)", state->player_col, state->player_row);
 	draw_panel_item(tx, 412, "当前坐标", buf, 38);
@@ -305,6 +340,10 @@ static void draw_button(int x, int y, int w, int h, const char *label, int selec
 static void draw_cleared(const GameState *state)
 {
 	char buf[64];
+	char buf2[64];
+	int x;
+	int w1, w2;
+	int text_gap = 44;
 	int cx = WIN_W / 2;
 	int cy = WIN_H / 2;
 	int w = 560;
@@ -334,9 +373,15 @@ static void draw_cleared(const GameState *state)
 	text_center(cx, top + 44, "恭喜你到达终点！");
 
 	snprintf(buf, sizeof(buf), "步数：%d", state->steps);
+	snprintf(buf2, sizeof(buf2), "金币：%d / %d",
+		state->coins_collected, state->map.coin_total);
 	ui_font(26, FW_NORMAL);
 	settextcolor(RGB(198, 206, 220));
-	text_center(cx, top + 104, buf);
+	w1 = textwidth(buf);
+	w2 = textwidth(buf2);
+	x = cx - (w1 + text_gap + w2) / 2;
+	outtextxy(x, top + 104, buf);
+	outtextxy(x + w1 + text_gap, top + 104, buf2);
 
 	draw_button(bx_exit, by, bw, bh, "结束游戏", state->choice == CHOICE_EXIT);
 	draw_button(bx_restart, by, bw, bh, "重新开始", state->choice == CHOICE_RESTART);
