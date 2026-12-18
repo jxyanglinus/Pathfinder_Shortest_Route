@@ -14,8 +14,8 @@
 #define WIN_W       1200
 #define WIN_H       800
 
-/* 黑白同心圆过渡：圆心为屏幕中心，从圆环外缘扩散到覆盖窗口四角 */
-#define GRAY_RING_RADIUS 112.0
+/* 黑白同心圆过渡：圆心为屏幕中心（角色最中心），从中心扩散到覆盖窗口四角，收起时收缩回中心 */
+#define GRAY_RING_RADIUS 0.0
 #define GRAY_MAX_RADIUS  722.0
 #define GRAY_OPEN_MS     1000
 #define GRAY_CLOSE_MS    500
@@ -116,7 +116,7 @@ static int camera_offset_y(const GameState *state)
 	return WIN_H / 2 - (state->player_row * CELL_SIZE + CELL_SIZE / 2);
 }
 
-/* 当前过渡半径：打开时从起始半径缓出到全屏，收起时从起始半径平滑收缩回圆环外缘 */
+/* 当前过渡半径：打开时从起始半径缓出到全屏，收起时从起始半径平滑收缩回角色中心 */
 static double gray_transition_radius(const GameState *state)
 {
 	double from = state->gray_trans_from;
