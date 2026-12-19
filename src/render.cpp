@@ -1298,6 +1298,108 @@ static void dim_screen(int left, int top, int right, int bottom)
 	DeleteDC(mem);
 }
 
+/* 迷雾地图：以屏幕中心（玩家中心）为圆心，半径内完全可见，向外柔和过渡到不透明深雾蓝灰 */
+#define COL_FOG RGB(14, 20, 32)
+#define FOG_EDGE_FEATHER 60.0
+
+static void apply_fog_circle(double radius)
+{
+	HDC hdc;
+	HDC mem;
+	BITMAPINFO bmi;
+	HBITMAP dib;
+	HGDIOBJ old;
+	void *bits = NULL;
+	DWORD *pixels;
+	int cx = WIN_W / 2;
+	int cy = WIN_H / 2;
+	int fr = (int)GetRValue(COL_FOG);
+	int fg = (int)GetGValue(COL_FOG);
+	int fb = (int)GetBValue(COL_FOG);
+	DWORD fog = ((DWORD)fr << 16) | ((DWORD)fg << 8) | (DWORD)fb;
+	double inner = radius;
+	double outer = radius + FOG_EDGE_FEATHER;
+	double inner2, outer2;
+	int x, y;
+
+	if (inner < 0.0)
+		inner = 0.0;
+	inner2 = inner * inner;
+	outer2 = outer * outer;
+
+	hdc = GetImageHDC(NULL);
+	if (hdc == NULL)
+		return;
+
+	ZeroMemory(&bmi, sizeof(bmi));
+	bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+	bmi.bmiHeader.biWidth = WIN_W;
+	bmi.bmiHeader.biHeight = -WIN_H;
+	bmi.bmiHeader.biPlanes = 1;
+	bmi.bmiHeader.biBitCount = 32;
+	bmi.bmiHeader.biCompression = BI_RGB;
+
+	mem = CreateCompatibleDC(hdc);
+	if (mem == NULL)
+		return;
+	dib = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
+	if (dib == NULL || bits == NULL) {
+		if (dib != NULL)
+			DeleteObject(dib);
+		DeleteDC(mem);
+		return;
+	}
+
+	old = SelectObject(mem, dib);
+	BitBlt(mem, 0, 0, WIN_W, WIN_H, hdc, 0, 0, SRCCOPY);
+	GdiFlush();
+
+	pixels = (DWORD *)bits;
+	for (y = 0; y < WIN_H; y++) {
+		double dy = y - cy;
+		double dy2 = dy * dy;
+		DWORD *row = pixels + y * WIN_W;
+
+		for (x = 0; x < WIN_W; x++) {
+			double dx = x - cx;
+			double d2 = dx * dx + dy2;
+			DWORD p;
+			int r, g, b;
+			double t, eased;
+
+			if (d2 <= inner2)
+				continue;
+			if (d2 >= outer2) {
+				row[x] = 0xFF000000 | fog;
+				continue;
+			}
+
+			t = (sqrt(d2) - inner) / (outer - inner);
+			if (t < 0.0)
+				t = 0.0;
+			if (t > 1.0)
+				t = 1.0;
+			eased = t * t * (3.0 - 2.0 * t);
+
+			p = row[x];
+			b = (int)(p & 0xFF);
+			g = (int)((p >> 8) & 0xFF);
+			r = (int)((p >> 16) & 0xFF);
+			r = (int)(r * (1.0 - eased) + fr * eased + 0.5);
+			g = (int)(g * (1.0 - eased) + fg * eased + 0.5);
+			b = (int)(b * (1.0 - eased) + fb * eased + 0.5);
+			row[x] = (p & 0xFF000000) | ((DWORD)r << 16) |
+				((DWORD)g << 8) | (DWORD)b;
+		}
+	}
+	GdiFlush();
+	BitBlt(hdc, 0, 0, WIN_W, WIN_H, mem, 0, 0, SRCCOPY);
+
+	SelectObject(mem, old);
+	DeleteObject(dib);
+	DeleteDC(mem);
+}
+
 static void draw_button(int x, int y, int w, int h, const char *label, int selected, int enabled)
 {
 	if (!enabled) {
@@ -1863,6 +1965,9 @@ void render_frame(const GameState *state)
 	s_cam_y = camera_offset_y(state);
 
 	draw_map(state);
+	if (state->current_level >= 0 && state->current_level < state->level_count &&
+		state->levels[state->current_level].map_type == MAP_TYPE_FOG)
+		apply_fog_circle((double)FOG_VIEW_RADIUS);
 	draw_player(state);
 	if (state->phase == PHASE_PLAYING)
 		draw_prompt(state);

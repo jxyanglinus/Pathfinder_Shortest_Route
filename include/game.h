@@ -13,6 +13,9 @@
 #define WIN_W        1200
 #define WIN_H        800
 
+/* 迷雾地图：以玩家为中心、半径 225 像素的圆形可见范围 */
+#define FOG_VIEW_RADIUS 225
+
 /* 黑白同心圆过渡：圆心为屏幕中心（角色最中心），从中心扩散到覆盖窗口四角，收起时收缩回中心 */
 #define GRAY_RING_RADIUS 0.0
 #define GRAY_MAX_RADIUS  722.0
@@ -45,6 +48,12 @@ typedef enum {
 	MAP_ERR_FORMAT
 } MapStatus;
 
+/* 地图玩法类型：后续新增类型时在此扩展，并同步 levels.txt 类型字段解析与渲染分支 */
+typedef enum {
+	MAP_TYPE_NORMAL = 0,
+	MAP_TYPE_FOG
+} MapType;
+
 /* 应用界面 */
 typedef enum {
 	SCREEN_SPLASH = 0,
@@ -64,6 +73,7 @@ typedef struct {
 	int id;
 	char name[64];
 	char map_path[128];
+	MapType map_type;
 	int unlocked;
 	int cleared;
 	int best_steps;

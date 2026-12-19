@@ -366,10 +366,11 @@ LevelListStatus levels_load(LevelInfo *levels, int *count)
 		char line[512];
 		int len = 0;
 		char *s;
-		char *p1, *p2;
-		char *fid, *fpath, *fname;
+		char *p1, *p2, *p3;
+		char *fid, *fpath, *fname, *ftype;
 		char *endp;
 		long id;
+		MapType mtype;
 		int k;
 
 		while (i < size && buf[i] != '\n') {
@@ -392,15 +393,34 @@ LevelListStatus levels_load(LevelInfo *levels, int *count)
 		}
 		*p1 = '\0';
 		p2 = strchr(p1 + 1, '|');
-		if (p2 == NULL || strchr(p2 + 1, '|') != NULL) {
+		if (p2 == NULL) {
 			free(buf);
 			return LEVEL_LIST_ERR_FORMAT;
 		}
 		*p2 = '\0';
+		p3 = strchr(p2 + 1, '|');
+		if (p3 != NULL) {
+			*p3 = '\0';
+			if (strchr(p3 + 1, '|') != NULL) {
+				free(buf);
+				return LEVEL_LIST_ERR_FORMAT;
+			}
+		}
 
 		fid = trim_inplace(s);
 		fpath = trim_inplace(p1 + 1);
 		fname = trim_inplace(p2 + 1);
+		ftype = (p3 != NULL) ? trim_inplace(p3 + 1) : NULL;
+
+		/* 第 4 列地图类型可省略，缺省为普通地图 */
+		if (ftype == NULL || strcmp(ftype, "normal") == 0) {
+			mtype = MAP_TYPE_NORMAL;
+		} else if (strcmp(ftype, "fog") == 0) {
+			mtype = MAP_TYPE_FOG;
+		} else {
+			free(buf);
+			return LEVEL_LIST_ERR_FORMAT;
+		}
 
 		id = strtol(fid, &endp, 10);
 		if (endp == fid || *endp != '\0' || id <= 0 || id > 1000000) {
@@ -422,6 +442,7 @@ LevelListStatus levels_load(LevelInfo *levels, int *count)
 		snprintf(levels[n].map_path, sizeof(levels[n].map_path), "%s", fpath);
 		levels[n].map_path[sizeof(levels[n].map_path) - 1] = '\0';
 		utf8_to_acp(fname, levels[n].name, sizeof(levels[n].name));
+		levels[n].map_type = mtype;
 		levels[n].unlocked = 0;
 		levels[n].cleared = 0;
 		levels[n].best_steps = 0;

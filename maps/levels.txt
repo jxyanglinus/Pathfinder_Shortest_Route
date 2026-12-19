@@ -1,4 +1,5 @@
-# 编号|地图文件|关卡名
+# 编号|地图文件|关卡名|类型（normal/fog，可省略，默认 normal）
 1|levels/level01.dat|初出茅庐
 2|levels/level02.dat|曲径通幽
 3|levels/level03.dat|机关重重
+4|levels/level04.dat|雾锁迷城|fog
