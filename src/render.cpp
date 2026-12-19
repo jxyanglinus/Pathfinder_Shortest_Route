@@ -1863,20 +1863,20 @@ static void draw_level_card(const GameState *state, int index)
 		settextcolor(COL_END);
 		text_center(cx, rc.y + 88, "已通关");
 
-		ui_font(16, FW_NORMAL);
+		ui_font(19, FW_NORMAL);
 		settextcolor(COL_TEXT);
 		snprintf(buf, sizeof(buf), "最佳步数：%d", lv->best_steps);
-		text_center(cx, rc.y + 118, buf);
+		text_center(cx, rc.y + 112, buf);
 		snprintf(buf, sizeof(buf), "最佳金币：%d", lv->best_coins);
-		text_center(cx, rc.y + 144, buf);
+		text_center(cx, rc.y + 137, buf);
 	} else {
 		ui_font(20, FW_NORMAL);
 		settextcolor(COL_ACCENT);
 		text_center(cx, rc.y + 96, "可进入");
 
-		ui_font(14, FW_NORMAL);
+		ui_font(17, FW_NORMAL);
 		settextcolor(COL_TEXT_DIM);
-		text_center(cx, rc.y + 130, "按 Enter 或点击进入");
+		text_center(cx, rc.y + 131, "按 Enter 或点击进入");
 	}
 }
 
