@@ -1848,7 +1848,7 @@ static void draw_level_card(const GameState *state, int index)
 
 	if (!lv->unlocked) {
 		draw_lock_icon(cx, rc.y + 76, RGB(96, 104, 122));
-		ui_font(15, FW_NORMAL);
+		ui_font(17, FW_NORMAL);
 		settextcolor(RGB(100, 108, 126));
 		text_center(cx, rc.y + rc.h - 28, "通关上一关后解锁");
 		return;
@@ -1932,9 +1932,9 @@ static void draw_level_select(const GameState *state)
 		snprintf(buf, sizeof(buf), "当前显示：第 %d-%d 关（共 %d 关）",
 			state->levels[start].id, state->levels[end - 1].id,
 			state->level_count);
-		ui_font(15, FW_NORMAL);
+		ui_font(18, FW_NORMAL);
 		settextcolor(COL_TEXT_DIM);
-		text_center(WIN_W / 2, WIN_H - 100, buf);
+		text_center(WIN_W / 2, WIN_H - 110, buf);
 	}
 
 	level_back_rect(&bx, &by, &bw, &bh);
