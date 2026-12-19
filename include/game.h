@@ -17,7 +17,6 @@
 #define FOG_VIEW_RADIUS 225
 #define FOG_LAMP_RADIUS 100
 #define FOG_LAMP_FEATHER 40.0
-#define FOG_CLEAR_TOTAL_MS 8000
 #define FOG_CLEAR_OPEN_MS 250
 #define FOG_CLEAR_HOLD_MS 6000
 #define FOG_CLEAR_REFRESH_HOLD_MS 8000
@@ -164,6 +163,14 @@ typedef enum {
 	GRAY_TRANS_CLOSING
 } GrayTransition;
 
+/* 临时清雾阶段：扩散 -> 全清保持 -> 收缩 */
+typedef enum {
+	FOG_CLEAR_NONE = 0,
+	FOG_CLEAR_OPENING,
+	FOG_CLEAR_HOLDING,
+	FOG_CLEAR_CLOSING
+} FogClearPhase;
+
 /* 全局游戏状态 */
 typedef struct {
 	AppScreen screen;
@@ -199,10 +206,81 @@ typedef struct {
 	unsigned long gray_trans_start;
 	double gray_trans_from;
 	unsigned long move_anim_start;
-	int fog_clear_active;
-	unsigned long fog_clear_start;
+	int fog_clear_phase;
+	unsigned long fog_clear_phase_start;
+	unsigned long fog_clear_open_ms;
 	unsigned long fog_clear_hold_ms;
+	double fog_clear_from_radius;
 } GameState;
+
+/* 按首次退散的固定速度计算从指定半径扩散到全屏所需时长 */
+static unsigned long fog_clear_open_ms_for(double from_radius)
+{
+	double speed = (FOG_CLEAR_MAX_RADIUS - (double)FOG_VIEW_RADIUS) /
+		(double)FOG_CLEAR_OPEN_MS;
+	double dist = FOG_CLEAR_MAX_RADIUS - from_radius;
+	unsigned long ms;
+
+	if (dist <= 0.0)
+		return 0;
+	ms = (unsigned long)(dist / speed + 0.5);
+	if (ms < 1)
+		ms = 1;
+	return ms;
+}
+
+/* 推进清雾阶段，超过当前阶段时长后进入下一阶段 */
+static void fog_clear_advance(GameState *state, unsigned long now)
+{
+	if (state->fog_clear_phase == FOG_CLEAR_OPENING &&
+		now - state->fog_clear_phase_start >= state->fog_clear_open_ms) {
+		state->fog_clear_phase_start += state->fog_clear_open_ms;
+		state->fog_clear_phase = FOG_CLEAR_HOLDING;
+	}
+	if (state->fog_clear_phase == FOG_CLEAR_HOLDING &&
+		now - state->fog_clear_phase_start >= state->fog_clear_hold_ms) {
+		state->fog_clear_phase_start += state->fog_clear_hold_ms;
+		state->fog_clear_phase = FOG_CLEAR_CLOSING;
+	}
+	if (state->fog_clear_phase == FOG_CLEAR_CLOSING &&
+		now - state->fog_clear_phase_start >= (unsigned long)FOG_CLEAR_CLOSE_MS) {
+		state->fog_clear_phase = FOG_CLEAR_NONE;
+		state->fog_clear_phase_start = 0;
+	}
+}
+
+/* 当前清雾圆半径：不在清雾状态或已结束时返回 -1 */
+static double fog_clear_radius_at(const GameState *state, unsigned long now)
+{
+	unsigned long elapsed;
+	double t, eased;
+
+	if (state->fog_clear_phase == FOG_CLEAR_OPENING) {
+		elapsed = now - state->fog_clear_phase_start;
+		if (state->fog_clear_open_ms == 0 ||
+			elapsed >= state->fog_clear_open_ms)
+			return FOG_CLEAR_MAX_RADIUS;
+		t = (double)elapsed / (double)state->fog_clear_open_ms;
+		{
+			double u = 1.0 - t;
+			eased = 1.0 - u * u * u;
+		}
+		return state->fog_clear_from_radius +
+			eased * (FOG_CLEAR_MAX_RADIUS - state->fog_clear_from_radius);
+	}
+	if (state->fog_clear_phase == FOG_CLEAR_HOLDING)
+		return FOG_CLEAR_MAX_RADIUS;
+	if (state->fog_clear_phase == FOG_CLEAR_CLOSING) {
+		elapsed = now - state->fog_clear_phase_start;
+		if (elapsed >= (unsigned long)FOG_CLEAR_CLOSE_MS)
+			return -1.0;
+		t = (double)elapsed / (double)FOG_CLEAR_CLOSE_MS;
+		eased = t * t * (3.0 - 2.0 * t);
+		return FOG_CLEAR_MAX_RADIUS +
+			eased * ((double)FOG_VIEW_RADIUS - FOG_CLEAR_MAX_RADIUS);
+	}
+	return -1.0;
+}
 
 /* 镜头偏移：玩家所在格像素中心对齐窗口中心，地图世界坐标加偏移即屏幕坐标 */
 static int camera_offset_x(const GameState *state)

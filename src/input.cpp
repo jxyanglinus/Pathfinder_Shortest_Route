@@ -111,9 +111,11 @@ void game_reset(GameState *state)
 	state->gray_trans_start = 0;
 	state->gray_trans_from = 0.0;
 	state->move_anim_start = 0;
-	state->fog_clear_active = 0;
-	state->fog_clear_start = 0;
+	state->fog_clear_phase = FOG_CLEAR_NONE;
+	state->fog_clear_phase_start = 0;
+	state->fog_clear_open_ms = FOG_CLEAR_OPEN_MS;
 	state->fog_clear_hold_ms = FOG_CLEAR_HOLD_MS;
+	state->fog_clear_from_radius = (double)FOG_VIEW_RADIUS;
 	state->pause_choice = PAUSE_RESUME;
 	state->pause_tick = 0;
 
@@ -328,10 +330,7 @@ static void use_slot_item(GameState *state, int slot)
 		s_discard_pressed = -1;
 	} else if (item == ITEM_LAMP) {
 		unsigned long now = GetTickCount();
-		int active = state->fog_clear_active &&
-			(now - state->fog_clear_start) <
-			(unsigned long)(FOG_CLEAR_OPEN_MS + state->fog_clear_hold_ms +
-				FOG_CLEAR_CLOSE_MS);
+		double cur_radius;
 
 		state->backpack[slot] = ITEM_NONE;
 		/* 立即收起背包并恢复正常彩色，完整展示迷雾退散 */
@@ -344,14 +343,33 @@ static void use_slot_item(GameState *state, int slot)
 		s_slot_pressed = -1;
 		s_discard_pressed = -1;
 
-		if (active) {
-			/* 已处于解除状态：不重播退散，直接刷新为全清 8 秒后收缩 */
-			state->fog_clear_start = now - (unsigned long)FOG_CLEAR_OPEN_MS;
+		fog_clear_advance(state, now);
+
+		if (state->fog_clear_phase == FOG_CLEAR_HOLDING) {
+			/* 已处于全清：直接刷新为全清 8 秒，无需扩散过渡 */
+			state->fog_clear_phase_start = now;
 			state->fog_clear_hold_ms = FOG_CLEAR_REFRESH_HOLD_MS;
 		} else {
-			state->fog_clear_active = 1;
-			state->fog_clear_start = now;
-			state->fog_clear_hold_ms = FOG_CLEAR_HOLD_MS;
+			/* 未开始、扩散中或收缩中：从当前清雾半径按首次退散速度继续向外扩散 */
+			int was_none = (state->fog_clear_phase == FOG_CLEAR_NONE);
+
+			if (state->fog_clear_phase == FOG_CLEAR_OPENING ||
+				state->fog_clear_phase == FOG_CLEAR_CLOSING) {
+				cur_radius = fog_clear_radius_at(state, now);
+				if (cur_radius < (double)FOG_VIEW_RADIUS)
+					cur_radius = (double)FOG_VIEW_RADIUS;
+				if (cur_radius > FOG_CLEAR_MAX_RADIUS)
+					cur_radius = FOG_CLEAR_MAX_RADIUS;
+			} else {
+				cur_radius = (double)FOG_VIEW_RADIUS;
+			}
+			state->fog_clear_from_radius = cur_radius;
+			state->fog_clear_open_ms = fog_clear_open_ms_for(cur_radius);
+			state->fog_clear_phase = FOG_CLEAR_OPENING;
+			state->fog_clear_phase_start = now;
+			/* 首次使用保持 6 秒；清雾期间再次使用刷新为保持 8 秒 */
+			state->fog_clear_hold_ms = was_none
+				? FOG_CLEAR_HOLD_MS : FOG_CLEAR_REFRESH_HOLD_MS;
 		}
 	}
 }
@@ -533,8 +551,8 @@ static void confirm_pause_choice(GameState *state)
 {
 	switch (state->pause_choice) {
 	case PAUSE_RESUME:
-		if (state->fog_clear_active)
-			state->fog_clear_start += GetTickCount() - state->pause_tick;
+		if (state->fog_clear_phase != FOG_CLEAR_NONE)
+			state->fog_clear_phase_start += GetTickCount() - state->pause_tick;
 		state->phase = PHASE_PLAYING;
 		break;
 	case PAUSE_RESTART:
@@ -865,6 +883,10 @@ void input_handle(GameState *state)
 {
 	ExMessage msg;
 	int foreground;
+
+	/* 推进清雾阶段；局内菜单暂停期间冻结计时 */
+	if (state->screen == SCREEN_GAME && state->phase != PHASE_PAUSED)
+		fog_clear_advance(state, GetTickCount());
 
 	/* 抽取消息，保证 EasyX 窗口的消息队列正常流转，同时处理鼠标交互 */
 	while (peekmessage(&msg, EX_MOUSE | EX_KEY)) {
