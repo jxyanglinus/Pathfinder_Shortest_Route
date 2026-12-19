@@ -122,6 +122,8 @@ void game_reset(GameState *state)
 	state->cam_x = state->player_col * CELL_SIZE + CELL_SIZE / 2.0;
 	state->cam_y = state->player_row * CELL_SIZE + CELL_SIZE / 2.0;
 	state->cam_tick = GetTickCount();
+	state->magnet_fly_count = 0;
+	state->magnet_fly_start = 0;
 	state->play_menu_hover = 0;
 	state->fog_clear_phase = FOG_CLEAR_NONE;
 	state->fog_clear_phase_start = 0;
@@ -444,18 +446,42 @@ static void use_magnet(GameState *state)
 	int side = 5 + state->magnet_uses;
 	int half_low = side / 2;
 	int half_high = side - 1 - half_low;
+	unsigned long now = GetTickCount();
 	int dr, dc;
 
+	state->magnet_fly_count = 0;
 	for (dr = -half_low; dr <= half_high; dr++)
 		for (dc = -half_low; dc <= half_high; dc++) {
 			int c = state->player_col + dc;
 			int r = state->player_row + dr;
+			double dist;
 
 			if (c < 0 || c >= state->map.cols || r < 0 || r >= state->map.rows)
 				continue;
+			if (state->map.tiles[r][c] != TILE_COIN)
+				continue;
+
+			/* 记录飞行金币：距离越远飞行时间越长，随后由渲染层播放吸附动画 */
+			if (state->magnet_fly_count < MAGNET_FLY_MAX) {
+				int i = state->magnet_fly_count;
+				int dur;
+
+				dist = sqrt((double)(dc * dc + dr * dr)) * CELL_SIZE;
+				dur = 240 + (int)(dist * 0.5);
+				if (dur > 480)
+					dur = 480;
+				state->magnet_fly_col[i] = c;
+				state->magnet_fly_row[i] = r;
+				state->magnet_fly_dur[i] = dur;
+				state->magnet_fly_count++;
+			}
 			collect_coin_at(state, c, r);
 		}
 
+	if (state->magnet_fly_count > 0)
+		state->magnet_fly_start = now;
+	else
+		state->magnet_fly_start = 0;
 	state->magnet_uses++;
 }
 
@@ -469,6 +495,15 @@ static void use_slot_item(GameState *state, int slot)
 	if (item == ITEM_MAGNET) {
 		use_magnet(state);
 		state->backpack[slot] = ITEM_NONE;
+		/* 立即收起背包并恢复正常彩色，完整展示金币被吸附的过程 */
+		state->backpack_open = 0;
+		state->selected_slot = -1;
+		state->gray_trans = GRAY_TRANS_NONE;
+		state->gray_trans_start = 0;
+		state->gray_trans_from = 0.0;
+		s_tab_locked = 1;
+		s_slot_pressed = -1;
+		s_discard_pressed = -1;
 	} else if (item == ITEM_PORTAL) {
 		state->backpack[slot] = ITEM_NONE;
 		state->portal_pending_slot = slot;
@@ -723,6 +758,8 @@ static void confirm_pause_choice(GameState *state)
 				state->fog_clear_phase_start += paused;
 			if (state->move_active && state->move_start != 0)
 				state->move_start += paused;
+			if (state->magnet_fly_count > 0 && state->magnet_fly_start != 0)
+				state->magnet_fly_start += paused;
 			state->cam_tick = now;
 		}
 		state->phase = PHASE_PLAYING;

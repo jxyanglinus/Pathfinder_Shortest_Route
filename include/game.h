@@ -18,6 +18,9 @@
 #define CAM_FOLLOW_TAU_MS 90.0
 #define CAM_MAX_LAG       72.0
 
+/* 吸铁石吸附金币：同时飞向主角的飞行金币数量上限 */
+#define MAGNET_FLY_MAX 64
+
 /* 迷雾地图与雾灯：玩家可见半径、雾灯照明半径与清雾过渡时间轴 */
 #define FOG_VIEW_RADIUS 225
 #define FOG_LAMP_RADIUS 100
@@ -223,6 +226,11 @@ typedef struct {
 	double cam_x;
 	double cam_y;
 	unsigned long cam_tick;
+	int magnet_fly_count;
+	int magnet_fly_col[MAGNET_FLY_MAX];
+	int magnet_fly_row[MAGNET_FLY_MAX];
+	int magnet_fly_dur[MAGNET_FLY_MAX];
+	unsigned long magnet_fly_start;
 	int fog_clear_phase;
 	unsigned long fog_clear_phase_start;
 	unsigned long fog_clear_open_ms;

@@ -618,6 +618,48 @@ static void draw_map(const GameState *state)
 	draw_end_marker(state);
 }
 
+/* 吸铁石吸附中的飞行金币：按缓入曲线加速飞向主角并逐渐缩小，暂停时冻结 */
+static void draw_magnet_coins(const GameState *state)
+{
+	unsigned long now = anim_time_now(state);
+	double pwx, pwy;
+	int pcx, pcy;
+	int i;
+
+	if (state->magnet_fly_count <= 0 || state->magnet_fly_start == 0)
+		return;
+
+	player_render_center(state, now, &pwx, &pwy);
+	pcx = (int)(pwx + s_cam_x + 0.5);
+	pcy = (int)(pwy + s_cam_y + 0.5);
+
+	for (i = 0; i < state->magnet_fly_count; i++) {
+		int dur = state->magnet_fly_dur[i];
+		unsigned long elapsed;
+		double t, eased;
+		int sx, sy, cx, cy;
+		double radius, angle;
+
+		if (dur <= 0)
+			continue;
+		elapsed = now >= state->magnet_fly_start ? now - state->magnet_fly_start : 0;
+		if (elapsed >= (unsigned long)dur)
+			continue;
+
+		t = (double)elapsed / (double)dur;
+		eased = t * t;
+		sx = state->magnet_fly_col[i] * CELL_SIZE + CELL_SIZE / 2 + s_cam_x;
+		sy = state->magnet_fly_row[i] * CELL_SIZE + CELL_SIZE / 2 + s_cam_y;
+		cx = sx + (int)((pcx - sx) * eased + (pcx >= sx ? 0.5 : -0.5));
+		cy = sy + (int)((pcy - sy) * eased + (pcy >= sy ? 0.5 : -0.5));
+		radius = 30.0 * (1.0 - 0.55 * t);
+		angle = t * 4.0 * COIN_PI +
+			(double)((state->magnet_fly_row[i] * 5 + state->magnet_fly_col[i] * 11) % 16) *
+			(2.0 * COIN_PI / 16.0);
+		draw_coin_spin(cx, cy, (int)(radius + 0.5), angle);
+	}
+}
+
 static COLORREF sprite_color(char ch)
 {
 	switch (ch) {
@@ -2248,6 +2290,7 @@ void render_frame(const GameState *state)
 	if (state->current_level >= 0 && state->current_level < state->level_count &&
 		state->levels[state->current_level].map_type == MAP_TYPE_FOG)
 		apply_fog_mask(state);
+	draw_magnet_coins(state);
 	draw_player(state);
 	if (state->phase == PHASE_PLAYING)
 		draw_prompt(state);
