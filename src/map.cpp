@@ -160,7 +160,8 @@ static int is_reachable(char tiles[MAP_MAX_ROWS][MAP_MAX_COLS],
 		}
 	}
 
-	/* 每次消耗一枚已可达的传送门，把当前可达区域周围的 5x5 非墙格并入 */
+	/* 每次消耗一枚已可达的传送门，把当前可达区域周围的 5x5 非墙格并入，
+	   并从新增格子继续四方向扩散，使传送后的整片连通区域都可达 */
 	changed = 1;
 	while (changed) {
 		int pr = -1, pc = -1;
@@ -184,6 +185,8 @@ static int is_reachable(char tiles[MAP_MAX_ROWS][MAP_MAX_COLS],
 			for (c = 0; c < cols; c++)
 				old_visited[r][c] = visited[r][c];
 
+		head = 0;
+		tail = 0;
 		for (r = 0; r < rows; r++)
 			for (c = 0; c < cols; c++) {
 				int dr, dc;
@@ -199,9 +202,37 @@ static int is_reachable(char tiles[MAP_MAX_ROWS][MAP_MAX_COLS],
 							continue;
 						if (tiles[nr][nc] == TILE_WALL)
 							continue;
+						if (visited[nr][nc])
+							continue;
 						visited[nr][nc] = 1;
+						que_c[tail] = nc;
+						que_r[tail] = nr;
+						tail++;
 					}
 			}
+
+		while (head < tail) {
+			int cc = que_c[head];
+			int cr = que_r[head];
+			head++;
+
+			for (k = 0; k < 4; k++) {
+				int nc = cc + dir_c[k];
+				int nr = cr + dir_r[k];
+
+				if (nc < 0 || nc >= cols || nr < 0 || nr >= rows)
+					continue;
+				if (visited[nr][nc])
+					continue;
+				if (tiles[nr][nc] == TILE_WALL)
+					continue;
+
+				visited[nr][nc] = 1;
+				que_c[tail] = nc;
+				que_r[tail] = nr;
+				tail++;
+			}
+		}
 	}
 
 	if (!visited[er][ec])

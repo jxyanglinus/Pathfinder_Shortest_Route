@@ -1,5 +1,17 @@
 # 编号|地图文件|关卡名|类型（normal/fog，可省略，默认 normal）
-1|levels/level01.dat|初出茅庐
-2|levels/level02.dat|曲径通幽
-3|levels/level03.dat|机关重重
-4|levels/level04.dat|雾锁迷城|fog
+1|levels/level01.dat|初涉迷途
+2|levels/level02.dat|转角回廊
+3|levels/level03.dat|磁石微光
+4|levels/level04.dat|引铁入径
+5|levels/level05.dat|空间裂隙
+6|levels/level06.dat|双门之间
+7|levels/level07.dat|隔墙之界
+8|levels/level08.dat|越壁寻踪
+9|levels/level09.dat|雾起微灯|fog
+10|levels/level10.dat|雾径寻光|fog
+11|levels/level11.dat|铁石破雾|fog
+12|levels/level12.dat|雾中裂隙|fog
+13|levels/level13.dat|灯影重重|fog
+14|levels/level14.dat|迷雾回廊|fog
+15|levels/level15.dat|界雾穿行|fog
+16|levels/level16.dat|终焉迷城|fog
