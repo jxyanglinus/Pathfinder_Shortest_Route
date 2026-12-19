@@ -111,6 +111,8 @@ void game_reset(GameState *state)
 	state->gray_trans_start = 0;
 	state->gray_trans_from = 0.0;
 	state->move_anim_start = 0;
+	state->fog_clear_active = 0;
+	state->fog_clear_start = 0;
 	state->pause_choice = PAUSE_RESUME;
 	state->pause_tick = 0;
 
@@ -175,7 +177,8 @@ static void enter_level(GameState *state, int index)
 
 	state->current_level = index;
 	switch_screen(state, SCREEN_GAME);
-	state->map_status = map_load(&state->map, state->levels[index].map_path);
+	state->map_status = map_load(&state->map, state->levels[index].map_path,
+		state->levels[index].map_type);
 	if (state->map_status != MAP_OK) {
 		state->fatal_from_select = 1;
 		state->phase = PHASE_FATAL;
@@ -322,6 +325,29 @@ static void use_slot_item(GameState *state, int slot)
 		s_tab_locked = 1;
 		s_slot_pressed = -1;
 		s_discard_pressed = -1;
+	} else if (item == ITEM_LAMP) {
+		unsigned long now = GetTickCount();
+		int active = state->fog_clear_active &&
+			(now - state->fog_clear_start) < (unsigned long)FOG_CLEAR_TOTAL_MS;
+
+		state->backpack[slot] = ITEM_NONE;
+		/* 立即收起背包并恢复正常彩色，完整展示迷雾退散 */
+		state->backpack_open = 0;
+		state->selected_slot = -1;
+		state->gray_trans = GRAY_TRANS_NONE;
+		state->gray_trans_start = 0;
+		state->gray_trans_from = 0.0;
+		s_tab_locked = 1;
+		s_slot_pressed = -1;
+		s_discard_pressed = -1;
+
+		if (active) {
+			/* 已处于解除状态：不重播退散，直接刷新为全清 6 秒后收缩 */
+			state->fog_clear_start = now - (unsigned long)FOG_CLEAR_OPEN_MS;
+		} else {
+			state->fog_clear_active = 1;
+			state->fog_clear_start = now;
+		}
 	}
 }
 
@@ -502,6 +528,8 @@ static void confirm_pause_choice(GameState *state)
 {
 	switch (state->pause_choice) {
 	case PAUSE_RESUME:
+		if (state->fog_clear_active)
+			state->fog_clear_start += GetTickCount() - state->pause_tick;
 		state->phase = PHASE_PLAYING;
 		break;
 	case PAUSE_RESTART:

@@ -44,6 +44,10 @@
 #define COL_ITEM_MAGNET_DARK  RGB(70, 24, 22)
 #define COL_ITEM_MAGNET_HI    RGB(246, 132, 120)
 #define COL_ITEM_MAGNET_TIP   RGB(220, 224, 234)
+#define COL_ITEM_LAMP         RGB(246, 190, 86)
+#define COL_ITEM_LAMP_DARK    RGB(84, 56, 22)
+#define COL_ITEM_LAMP_MID     RGB(190, 128, 44)
+#define COL_ITEM_LAMP_HI      RGB(255, 248, 206)
 #define COL_GROUND_SHADOW     RGB(40, 43, 37)
 
 #define RING_RADIUS    92
@@ -225,6 +229,41 @@ static void draw_item_icon(int cx, int cy, int item, int r)
 		setlinecolor(RGB(255, 255, 255));
 		line(cx - hx - t / 5, top + t / 8, cx - hx - t / 5, top + t / 3);
 		line(cx + hx - t / 5, top + t / 8, cx + hx - t / 5, top + t / 3);
+	} else if (item == ITEM_LAMP) {
+		int ow = (r >= 20) ? 3 : 1;
+		int body_w = r * 7 / 10;
+		int body_h = r * 8 / 10;
+		int top = cy - body_h / 2;
+		int bot = cy + body_h / 2;
+
+		/* 暖色光晕 */
+		setfillcolor(COL_ITEM_LAMP_MID);
+		solidcircle(cx, cy, r);
+
+		/* 提手 */
+		setlinestyle(PS_SOLID, ow + 1);
+		setlinecolor(COL_ITEM_LAMP_DARK);
+		arc(cx - r / 3, top - r * 2 / 3, cx + r / 3, top + r / 6,
+			COIN_PI, COIN_PI * 2.0);
+
+		/* 灯帽与底座 */
+		setfillcolor(COL_ITEM_LAMP_DARK);
+		solidrectangle(cx - body_w / 2 - ow, top - ow,
+			cx + body_w / 2 + ow, top + ow + 1);
+		solidrectangle(cx - body_w / 2 - ow, bot - ow - 1,
+			cx + body_w / 2 + ow, bot + ow);
+
+		/* 灯身外框、暖黄玻璃与灯芯 */
+		setlinestyle(PS_SOLID, ow + 1);
+		setlinecolor(COL_ITEM_LAMP_DARK);
+		setfillcolor(COL_ITEM_LAMP);
+		solidroundrect(cx - body_w / 2, top, cx + body_w / 2, bot,
+			body_w / 3, body_w / 3);
+
+		setfillcolor(COL_ITEM_LAMP_HI);
+		solidcircle(cx, cy, r / 4);
+		setfillcolor(RGB(255, 255, 240));
+		solidcircle(cx, cy, r / 8);
 	}
 }
 
@@ -546,7 +585,7 @@ static void draw_map(const GameState *state)
 		for (c = c0; c <= c1; c++) {
 			char t = state->map.tiles[r][c];
 
-			if (t == TILE_PORTAL || t == TILE_MAGNET) {
+			if (t == TILE_PORTAL || t == TILE_MAGNET || t == TILE_LAMP) {
 				int cx = c * CELL_SIZE + CELL_SIZE / 2 + s_cam_x;
 				int cy = r * CELL_SIZE + CELL_SIZE / 2 + s_cam_y;
 
@@ -1084,6 +1123,9 @@ static void draw_tooltip(const GameState *state)
 		body = "吸附并收集以玩家为中心的 5x5 区域内所有金币，每次使用范围边长 +1。";
 		snprintf(extra, sizeof(extra), "当前范围：%dx%d",
 			5 + state->magnet_uses, 5 + state->magnet_uses);
+	} else if (item == ITEM_LAMP) {
+		title = "雾灯";
+		body = "使用后驱散迷雾 8 秒：前 0.25 秒圆形退散，保持全清 6 秒，最后 1.75 秒收缩恢复迷雾。位于地图上时照亮半径 100 像素区域。";
 	} else {
 		return;
 	}
@@ -1298,11 +1340,63 @@ static void dim_screen(int left, int top, int right, int bottom)
 	DeleteDC(mem);
 }
 
-/* 迷雾地图：以屏幕中心（玩家中心）为圆心，半径内完全可见，向外柔和过渡到不透明深雾蓝灰 */
+/* 迷雾地图：以玩家中心与地图上的雾灯亮区取并集，并叠加雾灯触发的临时清雾时间轴 */
 #define COL_FOG RGB(14, 20, 32)
 #define FOG_EDGE_FEATHER 60.0
 
-static void apply_fog_circle(double radius)
+static unsigned char s_fog_vis[WIN_W * WIN_H];
+
+/* 把一个圆形亮区按柔边系数并入可见度缓冲，同一像素取最大可见度 */
+static void fog_stamp_circle(int cx, int cy, double radius, double feather)
+{
+	double outer = radius + feather;
+	double outer2 = outer * outer;
+	double radius2 = radius * radius;
+	int reach = (int)outer + 2;
+	int x0 = cx - reach;
+	int x1 = cx + reach;
+	int y0 = cy - reach;
+	int y1 = cy + reach;
+	int x, y;
+
+	if (x0 < 0)
+		x0 = 0;
+	if (y0 < 0)
+		y0 = 0;
+	if (x1 >= WIN_W)
+		x1 = WIN_W - 1;
+	if (y1 >= WIN_H)
+		y1 = WIN_H - 1;
+	if (x0 > x1 || y0 > y1)
+		return;
+
+	for (y = y0; y <= y1; y++) {
+		double dy = y - cy;
+		double dy2 = dy * dy;
+		unsigned char *row = s_fog_vis + y * WIN_W;
+
+		for (x = x0; x <= x1; x++) {
+			double dx = x - cx;
+			double d2 = dx * dx + dy2;
+			unsigned char v;
+
+			if (d2 >= outer2)
+				continue;
+			if (d2 <= radius2) {
+				v = 255;
+			} else {
+				double t = (sqrt(d2) - radius) / feather;
+				double eased = t * t * (3.0 - 2.0 * t);
+
+				v = (unsigned char)((1.0 - eased) * 255.0 + 0.5);
+			}
+			if (v > row[x])
+				row[x] = v;
+		}
+	}
+}
+
+static void apply_fog_mask(const GameState *state)
 {
 	HDC hdc;
 	HDC mem;
@@ -1311,21 +1405,48 @@ static void apply_fog_circle(double radius)
 	HGDIOBJ old;
 	void *bits = NULL;
 	DWORD *pixels;
-	int cx = WIN_W / 2;
-	int cy = WIN_H / 2;
+	unsigned long now = (state->phase == PHASE_PAUSED)
+		? (unsigned long)state->pause_tick : GetTickCount();
 	int fr = (int)GetRValue(COL_FOG);
 	int fg = (int)GetGValue(COL_FOG);
 	int fb = (int)GetBValue(COL_FOG);
 	DWORD fog = ((DWORD)fr << 16) | ((DWORD)fg << 8) | (DWORD)fb;
-	double inner = radius;
-	double outer = radius + FOG_EDGE_FEATHER;
-	double inner2, outer2;
-	int x, y;
+	double clear_radius = -1.0;
+	int r, c, x, y;
 
-	if (inner < 0.0)
-		inner = 0.0;
-	inner2 = inner * inner;
-	outer2 = outer * outer;
+	/* 临时清雾：0.25s 扩散到全屏，保持 6s，最后 1.75s 收缩回 225px 常规视野 */
+	if (state->fog_clear_active) {
+		unsigned long elapsed = now - state->fog_clear_start;
+
+		if (elapsed < (unsigned long)FOG_CLEAR_TOTAL_MS) {
+			if (elapsed < (unsigned long)FOG_CLEAR_OPEN_MS) {
+				double t = (double)elapsed / (double)FOG_CLEAR_OPEN_MS;
+				double u = 1.0 - t;
+				double eased = 1.0 - u * u * u;
+
+				clear_radius = (double)FOG_VIEW_RADIUS +
+					eased * (FOG_CLEAR_MAX_RADIUS - (double)FOG_VIEW_RADIUS);
+			} else if (elapsed <
+				(unsigned long)(FOG_CLEAR_OPEN_MS + FOG_CLEAR_HOLD_MS)) {
+				/* 全清阶段：直接保持原画面 */
+				return;
+			} else {
+				double t = (double)(elapsed -
+					(unsigned long)(FOG_CLEAR_OPEN_MS + FOG_CLEAR_HOLD_MS)) /
+					(double)FOG_CLEAR_CLOSE_MS;
+				double eased;
+
+				if (t > 1.0)
+					t = 1.0;
+				eased = t * t * (3.0 - 2.0 * t);
+				clear_radius = FOG_CLEAR_MAX_RADIUS +
+					eased * ((double)FOG_VIEW_RADIUS - FOG_CLEAR_MAX_RADIUS);
+			}
+		}
+	}
+
+	if (clear_radius >= FOG_CLEAR_MAX_RADIUS)
+		return;
 
 	hdc = GetImageHDC(NULL);
 	if (hdc == NULL)
@@ -1354,42 +1475,47 @@ static void apply_fog_circle(double radius)
 	BitBlt(mem, 0, 0, WIN_W, WIN_H, hdc, 0, 0, SRCCOPY);
 	GdiFlush();
 
+	memset(s_fog_vis, 0, sizeof(s_fog_vis));
+	fog_stamp_circle(WIN_W / 2, WIN_H / 2, (double)FOG_VIEW_RADIUS, FOG_EDGE_FEATHER);
+	for (r = 0; r < state->map.rows; r++)
+		for (c = 0; c < state->map.cols; c++) {
+			if (state->map.tiles[r][c] == TILE_LAMP) {
+				int cx = c * CELL_SIZE + CELL_SIZE / 2 + s_cam_x;
+				int cy = r * CELL_SIZE + CELL_SIZE / 2 + s_cam_y;
+
+				fog_stamp_circle(cx, cy, (double)FOG_LAMP_RADIUS, FOG_LAMP_FEATHER);
+			}
+		}
+	if (clear_radius > 0.0)
+		fog_stamp_circle(WIN_W / 2, WIN_H / 2, clear_radius, FOG_EDGE_FEATHER);
+
 	pixels = (DWORD *)bits;
 	for (y = 0; y < WIN_H; y++) {
-		double dy = y - cy;
-		double dy2 = dy * dy;
 		DWORD *row = pixels + y * WIN_W;
+		const unsigned char *vrow = s_fog_vis + y * WIN_W;
 
 		for (x = 0; x < WIN_W; x++) {
-			double dx = x - cx;
-			double d2 = dx * dx + dy2;
+			unsigned char v = vrow[x];
 			DWORD p;
-			int r, g, b;
-			double t, eased;
+			int rr, gg, bb, alpha;
 
-			if (d2 <= inner2)
+			if (v == 255)
 				continue;
-			if (d2 >= outer2) {
+			if (v == 0) {
 				row[x] = 0xFF000000 | fog;
 				continue;
 			}
 
-			t = (sqrt(d2) - inner) / (outer - inner);
-			if (t < 0.0)
-				t = 0.0;
-			if (t > 1.0)
-				t = 1.0;
-			eased = t * t * (3.0 - 2.0 * t);
-
+			alpha = 255 - (int)v;
 			p = row[x];
-			b = (int)(p & 0xFF);
-			g = (int)((p >> 8) & 0xFF);
-			r = (int)((p >> 16) & 0xFF);
-			r = (int)(r * (1.0 - eased) + fr * eased + 0.5);
-			g = (int)(g * (1.0 - eased) + fg * eased + 0.5);
-			b = (int)(b * (1.0 - eased) + fb * eased + 0.5);
-			row[x] = (p & 0xFF000000) | ((DWORD)r << 16) |
-				((DWORD)g << 8) | (DWORD)b;
+			bb = (int)(p & 0xFF);
+			gg = (int)((p >> 8) & 0xFF);
+			rr = (int)((p >> 16) & 0xFF);
+			rr = (rr * (255 - alpha) + fr * alpha + 127) / 255;
+			gg = (gg * (255 - alpha) + fg * alpha + 127) / 255;
+			bb = (bb * (255 - alpha) + fb * alpha + 127) / 255;
+			row[x] = (p & 0xFF000000) | ((DWORD)rr << 16) |
+				((DWORD)gg << 8) | (DWORD)bb;
 		}
 	}
 	GdiFlush();
@@ -1967,7 +2093,7 @@ void render_frame(const GameState *state)
 	draw_map(state);
 	if (state->current_level >= 0 && state->current_level < state->level_count &&
 		state->levels[state->current_level].map_type == MAP_TYPE_FOG)
-		apply_fog_circle((double)FOG_VIEW_RADIUS);
+		apply_fog_mask(state);
 	draw_player(state);
 	if (state->phase == PHASE_PLAYING)
 		draw_prompt(state);

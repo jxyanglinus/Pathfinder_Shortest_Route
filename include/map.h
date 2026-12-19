@@ -3,8 +3,8 @@
 
 #include "game.h"
 
-/* 从可执行文件旁边的 maps/<relative_path> 读取地图并完成格式化与校验 */
-MapStatus map_load(MapData *map, const char *relative_path);
+/* 按地图类型从 maps/<relative_path> 读取关卡地图并完成格式化与校验 */
+MapStatus map_load(MapData *map, const char *relative_path, MapType map_type);
 
 /* 读取 maps/levels.txt 关卡清单，填充关卡编号、名称与地图相对路径 */
 LevelListStatus levels_load(LevelInfo *levels, int *count);

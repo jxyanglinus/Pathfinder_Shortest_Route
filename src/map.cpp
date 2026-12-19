@@ -211,15 +211,15 @@ static int is_reachable(char tiles[MAP_MAX_ROWS][MAP_MAX_COLS],
 		for (c = 0; c < cols; c++) {
 			if (tiles[r][c] == TILE_COIN && !visited[r][c])
 				return 0;
-			if ((tiles[r][c] == TILE_PORTAL || tiles[r][c] == TILE_MAGNET) &&
-				!visited[r][c])
+			if ((tiles[r][c] == TILE_PORTAL || tiles[r][c] == TILE_MAGNET ||
+				tiles[r][c] == TILE_LAMP) && !visited[r][c])
 				return 0;
 		}
 
 	return 1;
 }
 
-MapStatus map_load(MapData *map, const char *relative_path)
+MapStatus map_load(MapData *map, const char *relative_path, MapType map_type)
 {
 	char path[MAX_PATH];
 	char rel[MAX_PATH];
@@ -271,6 +271,10 @@ MapStatus map_load(MapData *map, const char *relative_path)
 				er = r;
 			} else if (ch == TILE_COIN) {
 				coin_count++;
+			} else if (ch == TILE_LAMP) {
+				/* 雾灯只能出现在迷雾地图 */
+				if (map_type != MAP_TYPE_FOG)
+					return MAP_ERR_FORMAT;
 			} else if (ch != TILE_EMPTY && ch != TILE_WALL &&
 				ch != TILE_PORTAL && ch != TILE_MAGNET) {
 				return MAP_ERR_FORMAT;

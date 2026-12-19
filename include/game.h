@@ -13,8 +13,15 @@
 #define WIN_W        1200
 #define WIN_H        800
 
-/* 迷雾地图：以玩家为中心、半径 225 像素的圆形可见范围 */
+/* 迷雾地图与雾灯：玩家可见半径、雾灯照明半径与清雾过渡时间轴 */
 #define FOG_VIEW_RADIUS 225
+#define FOG_LAMP_RADIUS 100
+#define FOG_LAMP_FEATHER 40.0
+#define FOG_CLEAR_TOTAL_MS 8000
+#define FOG_CLEAR_OPEN_MS 250
+#define FOG_CLEAR_HOLD_MS 6000
+#define FOG_CLEAR_CLOSE_MS 1750
+#define FOG_CLEAR_MAX_RADIUS 800.0
 
 /* 黑白同心圆过渡：圆心为屏幕中心（角色最中心），从中心扩散到覆盖窗口四角，收起时收缩回中心 */
 #define GRAY_RING_RADIUS 0.0
@@ -30,12 +37,14 @@
 #define TILE_COIN   'C'
 #define TILE_PORTAL 'T'
 #define TILE_MAGNET 'M'
+#define TILE_LAMP   'L'
 
 /* 道具类型与背包槽位 */
 #define BACKPACK_SLOTS 6
 #define ITEM_NONE      0
 #define ITEM_PORTAL    1
 #define ITEM_MAGNET    2
+#define ITEM_LAMP      3
 
 /* 关卡清单上限与关卡选择卡片列数 */
 #define LEVEL_MAX       16
@@ -189,6 +198,8 @@ typedef struct {
 	unsigned long gray_trans_start;
 	double gray_trans_from;
 	unsigned long move_anim_start;
+	int fog_clear_active;
+	unsigned long fog_clear_start;
 } GameState;
 
 /* 镜头偏移：玩家所在格像素中心对齐窗口中心，地图世界坐标加偏移即屏幕坐标 */
@@ -252,6 +263,8 @@ static int tile_to_item(char ch)
 		return ITEM_PORTAL;
 	if (ch == TILE_MAGNET)
 		return ITEM_MAGNET;
+	if (ch == TILE_LAMP)
+		return ITEM_LAMP;
 	return ITEM_NONE;
 }
 
@@ -261,6 +274,8 @@ static char item_to_tile(int item)
 		return TILE_PORTAL;
 	if (item == ITEM_MAGNET)
 		return TILE_MAGNET;
+	if (item == ITEM_LAMP)
+		return TILE_LAMP;
 	return TILE_EMPTY;
 }
 
