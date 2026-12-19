@@ -187,6 +187,7 @@ typedef struct {
 	int select_scroll_grab;
 	int pause_choice;
 	unsigned long pause_tick;
+	int play_menu_hover;
 	MapData map;
 	MapStatus map_status;
 	int player_col;

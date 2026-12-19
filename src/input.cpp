@@ -13,6 +13,9 @@ static unsigned char s_key_prev[256];
 /* 记录鼠标左键按下时命中的按钮，用于抬起时判断是否仍在同一按钮上 */
 static int s_mouse_pressed = -1;
 
+/* 左上角菜单图标：左键按下时是否命中 */
+static int s_menu_pressed = -1;
+
 /* 圆环背包：左右键按下时命中的槽位，用于抬起时判断是否仍在同一槽位 */
 static int s_slot_pressed = -1;
 static int s_discard_pressed = -1;
@@ -60,6 +63,7 @@ static void get_mouse_pos(int *mx, int *my)
 static void reset_pointer_state(void)
 {
 	s_mouse_pressed = -1;
+	s_menu_pressed = -1;
 	s_slot_pressed = -1;
 	s_discard_pressed = -1;
 	s_target_pressed_col = -1;
@@ -539,7 +543,9 @@ static void open_pause(GameState *state)
 	state->pause_tick = GetTickCount();
 	state->backpack_open = 0;
 	state->selected_slot = -1;
+	state->play_menu_hover = 0;
 	s_mouse_pressed = -1;
+	s_menu_pressed = -1;
 	s_slot_pressed = -1;
 	s_discard_pressed = -1;
 }
@@ -840,11 +846,28 @@ static void handle_play_mouse(GameState *state, const ExMessage *msg)
 	}
 
 	if (!state->backpack_open) {
+		int can_menu = (state->gray_trans == GRAY_TRANS_NONE);
+
+		if (can_menu && (msg->message == WM_LBUTTONDOWN ||
+			msg->message == WM_LBUTTONUP)) {
+			int hit = play_menu_hit(msg->x, msg->y);
+
+			if (msg->message == WM_LBUTTONDOWN) {
+				s_menu_pressed = hit;
+			} else {
+				if (s_menu_pressed && hit)
+					open_pause(state);
+				s_menu_pressed = -1;
+			}
+		} else if (!can_menu) {
+			s_menu_pressed = -1;
+		}
 		s_slot_pressed = -1;
 		s_discard_pressed = -1;
 		return;
 	}
 
+	s_menu_pressed = -1;
 	slot = backpack_hit_slot(msg->x, msg->y);
 
 	if (msg->message == WM_LBUTTONDOWN) {
@@ -1117,6 +1140,7 @@ void input_handle(GameState *state)
 
 			state->backpack_open = 0;
 			state->selected_slot = -1;
+			state->play_menu_hover = 0;
 			if (map_x >= 0 && map_x < map_pixel_w(&state->map) &&
 				map_y >= 0 && map_y < map_pixel_h(&state->map)) {
 				int c = map_x / CELL_SIZE;
@@ -1138,8 +1162,11 @@ void input_handle(GameState *state)
 				cancel_portal(state);
 		} else if (state->backpack_open) {
 			state->selected_slot = backpack_hit_slot(mx, my);
+			state->play_menu_hover = 0;
 		} else {
 			state->selected_slot = -1;
+			state->play_menu_hover = (!closing && !gray_transition_closing(state) &&
+				state->gray_trans == GRAY_TRANS_NONE && play_menu_hit(mx, my)) ? 1 : 0;
 			if (!closing && !gray_transition_closing(state)) {
 				for (i = 0; i < 8; i++) {
 					if (poll_key_edge(play_keys[i], foreground))

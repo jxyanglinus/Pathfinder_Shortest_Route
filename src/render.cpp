@@ -883,6 +883,36 @@ static void draw_hud(const GameState *state)
 	draw_hud_bubble(top, w, "当前坐标", buf, 0);
 }
 
+/* 左上角菜单图标：与右上角 HUD 对齐，点击打开局内菜单 */
+#define PLAY_MENU_X     24
+#define PLAY_MENU_Y     20
+#define PLAY_MENU_SIZE  48
+
+int play_menu_hit(int mx, int my)
+{
+	return mx >= PLAY_MENU_X && mx < PLAY_MENU_X + PLAY_MENU_SIZE &&
+		my >= PLAY_MENU_Y && my < PLAY_MENU_Y + PLAY_MENU_SIZE;
+}
+
+static void draw_play_menu_button(const GameState *state)
+{
+	int hover = state->play_menu_hover;
+	int i;
+
+	draw_round_box(PLAY_MENU_X, PLAY_MENU_Y,
+		PLAY_MENU_X + PLAY_MENU_SIZE - 1, PLAY_MENU_Y + PLAY_MENU_SIZE - 1,
+		12, hover ? RGB(36, 86, 120) : COL_UI_BG,
+		hover ? COL_ACCENT : COL_UI_BORDER);
+
+	setfillcolor(hover ? RGB(240, 250, 255) : COL_TEXT_DIM);
+	setlinecolor(hover ? RGB(240, 250, 255) : COL_TEXT_DIM);
+	for (i = 0; i < 3; i++) {
+		int top = PLAY_MENU_Y + 12 + i * 10;
+
+		fillroundrect(PLAY_MENU_X + 13, top, PLAY_MENU_X + 35, top + 3, 4, 4);
+	}
+}
+
 /* 站在道具格上时提示拾取；尝试拾取而背包已满时短暂提示 */
 static void draw_prompt(const GameState *state)
 {
@@ -2209,6 +2239,8 @@ void render_frame(const GameState *state)
 	if (state->phase == PHASE_PLAYING)
 		draw_prompt(state);
 	draw_hud(state);
+	if (state->phase == PHASE_PLAYING)
+		draw_play_menu_button(state);
 
 	/* 计算当前黑白同心圆半径：传送选点与完全展开时为全屏，过渡中取插值半径 */
 	if (state->phase == PHASE_PLAYING) {

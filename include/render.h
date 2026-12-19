@@ -24,6 +24,9 @@ int level_select_scrollbar_row(const GameState *state, int my, int grab);
 /* 局内菜单按钮命中检测，返回 PAUSE_*，未命中返回 -1 */
 int pause_hit_button(int mx, int my);
 
+/* 左上角菜单图标命中检测，命中返回 1，否则返回 0 */
+int play_menu_hit(int mx, int my);
+
 /* 结算框按钮命中检测，返回 CHOICE_*，未命中或禁用项返回 -1 */
 int dialog_hit_button(const GameState *state, int mx, int my);
 
