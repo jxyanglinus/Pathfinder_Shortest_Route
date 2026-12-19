@@ -6,8 +6,8 @@
 #include "game.h"
 #include "map.h"
 
-#define MAX_LINES    64
-#define MAX_LINE_BUF 64
+#define MAX_LINES    MAP_MAX_ROWS
+#define MAX_LINE_BUF (MAP_MAX_COLS + 1)
 
 /* 把相对路径拼到可执行文件所在目录下，不依赖当前工作目录 */
 static void build_exe_path(char *buf, int size, const char *relative)
@@ -111,13 +111,14 @@ static int format_lines(const char *buf, long size, char lines[MAX_LINES][MAX_LI
 /* 从起点四方向搜索，判断终点、所有金币与道具是否都可达。
    地图上存在传送门时，拾取后可从任意可达格向周围 5x5 传送一次，
    因此用固定点迭代把传送门带来的新可达区域并入 visited */
-static int is_reachable(char tiles[ROWS][COLS], int sc, int sr, int ec, int er)
+static int is_reachable(char tiles[MAP_MAX_ROWS][MAP_MAX_COLS],
+	int rows, int cols, int sc, int sr, int ec, int er)
 {
-	static int visited[ROWS][COLS];
-	static int old_visited[ROWS][COLS];
-	static int portal_used[ROWS][COLS];
-	static int que_c[ROWS * COLS];
-	static int que_r[ROWS * COLS];
+	static int visited[MAP_MAX_ROWS][MAP_MAX_COLS];
+	static int old_visited[MAP_MAX_ROWS][MAP_MAX_COLS];
+	static int portal_used[MAP_MAX_ROWS][MAP_MAX_COLS];
+	static int que_c[MAP_MAX_ROWS * MAP_MAX_COLS];
+	static int que_r[MAP_MAX_ROWS * MAP_MAX_COLS];
 	static const int dir_c[4] = { 1, -1, 0, 0 };
 	static const int dir_r[4] = { 0, 0, 1, -1 };
 	int head = 0;
@@ -125,8 +126,8 @@ static int is_reachable(char tiles[ROWS][COLS], int sc, int sr, int ec, int er)
 	int r, c, k;
 	int changed;
 
-	for (r = 0; r < ROWS; r++)
-		for (c = 0; c < COLS; c++) {
+	for (r = 0; r < rows; r++)
+		for (c = 0; c < cols; c++) {
 			visited[r][c] = 0;
 			portal_used[r][c] = 0;
 		}
@@ -145,7 +146,7 @@ static int is_reachable(char tiles[ROWS][COLS], int sc, int sr, int ec, int er)
 			int nc = cc + dir_c[k];
 			int nr = cr + dir_r[k];
 
-			if (nc < 0 || nc >= COLS || nr < 0 || nr >= ROWS)
+			if (nc < 0 || nc >= cols || nr < 0 || nr >= rows)
 				continue;
 			if (visited[nr][nc])
 				continue;
@@ -165,8 +166,8 @@ static int is_reachable(char tiles[ROWS][COLS], int sc, int sr, int ec, int er)
 		int pr = -1, pc = -1;
 
 		changed = 0;
-		for (r = 0; r < ROWS && pr < 0; r++)
-			for (c = 0; c < COLS; c++) {
+		for (r = 0; r < rows && pr < 0; r++)
+			for (c = 0; c < cols; c++) {
 				if (tiles[r][c] == TILE_PORTAL && visited[r][c] && !portal_used[r][c]) {
 					pr = r;
 					pc = c;
@@ -179,12 +180,12 @@ static int is_reachable(char tiles[ROWS][COLS], int sc, int sr, int ec, int er)
 
 		portal_used[pr][pc] = 1;
 		changed = 1;
-		for (r = 0; r < ROWS; r++)
-			for (c = 0; c < COLS; c++)
+		for (r = 0; r < rows; r++)
+			for (c = 0; c < cols; c++)
 				old_visited[r][c] = visited[r][c];
 
-		for (r = 0; r < ROWS; r++)
-			for (c = 0; c < COLS; c++) {
+		for (r = 0; r < rows; r++)
+			for (c = 0; c < cols; c++) {
 				int dr, dc;
 
 				if (!old_visited[r][c])
@@ -194,7 +195,7 @@ static int is_reachable(char tiles[ROWS][COLS], int sc, int sr, int ec, int er)
 						int nr = r + dr;
 						int nc = c + dc;
 
-						if (nc < 0 || nc >= COLS || nr < 0 || nr >= ROWS)
+						if (nc < 0 || nc >= cols || nr < 0 || nr >= rows)
 							continue;
 						if (tiles[nr][nc] == TILE_WALL)
 							continue;
@@ -206,8 +207,8 @@ static int is_reachable(char tiles[ROWS][COLS], int sc, int sr, int ec, int er)
 	if (!visited[er][ec])
 		return 0;
 
-	for (r = 0; r < ROWS; r++)
-		for (c = 0; c < COLS; c++) {
+	for (r = 0; r < rows; r++)
+		for (c = 0; c < cols; c++) {
 			if (tiles[r][c] == TILE_COIN && !visited[r][c])
 				return 0;
 			if ((tiles[r][c] == TILE_PORTAL || tiles[r][c] == TILE_MAGNET) &&
@@ -225,8 +226,9 @@ MapStatus map_load(MapData *map, const char *relative_path)
 	char *buf;
 	long size = 0;
 	char lines[MAX_LINES][MAX_LINE_BUF];
-	char tiles[ROWS][COLS];
+	char tiles[MAP_MAX_ROWS][MAP_MAX_COLS];
 	int line_count;
+	int rows, cols;
 	int start_count = 0;
 	int end_count = 0;
 	int coin_count = 0;
@@ -242,16 +244,21 @@ MapStatus map_load(MapData *map, const char *relative_path)
 
 	line_count = format_lines(buf, size, lines);
 	free(buf);
-	if (line_count != ROWS)
+	if (line_count < 3 || line_count > MAP_MAX_ROWS)
 		return MAP_ERR_FORMAT;
 
-	for (r = 0; r < ROWS; r++) {
-		if ((int)strlen(lines[r]) != COLS)
+	rows = line_count;
+	cols = (int)strlen(lines[0]);
+	if (cols < 3 || cols > MAP_MAX_COLS)
+		return MAP_ERR_FORMAT;
+
+	for (r = 0; r < rows; r++) {
+		if ((int)strlen(lines[r]) != cols)
 			return MAP_ERR_FORMAT;
 	}
 
-	for (r = 0; r < ROWS; r++) {
-		for (c = 0; c < COLS; c++) {
+	for (r = 0; r < rows; r++) {
+		for (c = 0; c < cols; c++) {
 			char ch = lines[r][c];
 
 			if (ch == TILE_START) {
@@ -276,16 +283,18 @@ MapStatus map_load(MapData *map, const char *relative_path)
 	if (start_count != 1 || end_count != 1)
 		return MAP_ERR_FORMAT;
 
-	if (!is_reachable(tiles, sc, sr, ec, er))
+	if (!is_reachable(tiles, rows, cols, sc, sr, ec, er))
 		return MAP_ERR_FORMAT;
 
+	map->cols = cols;
+	map->rows = rows;
 	map->start_col = sc;
 	map->start_row = sr;
 	map->end_col = ec;
 	map->end_row = er;
 	map->coin_total = coin_count;
-	for (r = 0; r < ROWS; r++)
-		for (c = 0; c < COLS; c++) {
+	for (r = 0; r < rows; r++)
+		for (c = 0; c < cols; c++) {
 			map->tiles[r][c] = tiles[r][c];
 			map->original[r][c] = tiles[r][c];
 		}

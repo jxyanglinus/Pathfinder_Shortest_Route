@@ -4,15 +4,12 @@
 #include <windows.h>
 #include <math.h>
 
-/* 地图与窗口尺寸（格数 / 像素） */
-#define COLS        16
-#define ROWS        16
-#define CELL_SIZE   100
-
-#define MAP_PIXEL_W (COLS * CELL_SIZE)
-#define MAP_PIXEL_H (ROWS * CELL_SIZE)
-#define WIN_W       1200
-#define WIN_H       800
+/* 地图尺寸上限、格子与窗口像素尺寸：每关地图的行列数由地图文件决定 */
+#define MAP_MAX_COLS 64
+#define MAP_MAX_ROWS 64
+#define CELL_SIZE    100
+#define WIN_W        1200
+#define WIN_H        800
 
 /* 黑白同心圆过渡：圆心为屏幕中心（角色最中心），从中心扩散到覆盖窗口四角，收起时收缩回中心 */
 #define GRAY_RING_RADIUS 0.0
@@ -80,16 +77,28 @@ static void levels_refresh_unlocks(LevelInfo *levels, int count)
 		levels[i].unlocked = (i == 0) || (levels[i - 1].cleared != 0);
 }
 
-/* 地图数据，行列均从 0 开始，仅内部使用 */
+/* 地图数据，行列均从 0 开始，仅内部使用；cols/rows 为当前关卡实际尺寸 */
 typedef struct {
-	char tiles[ROWS][COLS];
-	char original[ROWS][COLS];
+	int cols;
+	int rows;
+	char tiles[MAP_MAX_ROWS][MAP_MAX_COLS];
+	char original[MAP_MAX_ROWS][MAP_MAX_COLS];
 	int start_col;
 	int start_row;
 	int end_col;
 	int end_row;
 	int coin_total;
 } MapData;
+
+static int map_pixel_w(const MapData *map)
+{
+	return map->cols * CELL_SIZE;
+}
+
+static int map_pixel_h(const MapData *map)
+{
+	return map->rows * CELL_SIZE;
+}
 
 /* 游戏阶段 */
 typedef enum {
@@ -256,7 +265,7 @@ static int portal_target_valid(const GameState *state, int c, int r)
 
 	if (dc > 2 || dr > 2)
 		return 0;
-	if (c < 0 || c >= COLS || r < 0 || r >= ROWS)
+	if (c < 0 || c >= state->map.cols || r < 0 || r >= state->map.rows)
 		return 0;
 	if (state->map.tiles[r][c] == TILE_WALL)
 		return 0;

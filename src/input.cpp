@@ -85,8 +85,8 @@ void game_reset(GameState *state)
 	int r, c;
 	int i;
 
-	for (r = 0; r < ROWS; r++)
-		for (c = 0; c < COLS; c++)
+	for (r = 0; r < state->map.rows; r++)
+		for (c = 0; c < state->map.cols; c++)
 			state->map.tiles[r][c] = state->map.original[r][c];
 
 	state->player_col = state->map.start_col;
@@ -243,7 +243,7 @@ static void try_move(GameState *state, int dc, int dr)
 	int nc = state->player_col + dc;
 	int nr = state->player_row + dr;
 
-	if (nc < 0 || nc >= COLS || nr < 0 || nr >= ROWS)
+	if (nc < 0 || nc >= state->map.cols || nr < 0 || nr >= state->map.rows)
 		return;
 
 	if (state->map.tiles[nr][nc] == TILE_WALL)
@@ -291,7 +291,7 @@ static void use_magnet(GameState *state)
 			int c = state->player_col + dc;
 			int r = state->player_row + dr;
 
-			if (c < 0 || c >= COLS || r < 0 || r >= ROWS)
+			if (c < 0 || c >= state->map.cols || r < 0 || r >= state->map.rows)
 				continue;
 			collect_coin_at(state, c, r);
 		}
@@ -657,8 +657,8 @@ static void handle_play_mouse(GameState *state, const ExMessage *msg)
 	if (state->portal_targeting) {
 		int map_x = msg->x - camera_offset_x(state);
 		int map_y = msg->y - camera_offset_y(state);
-		int in_map = (map_x >= 0 && map_x < MAP_PIXEL_W &&
-			map_y >= 0 && map_y < MAP_PIXEL_H);
+		int in_map = (map_x >= 0 && map_x < map_pixel_w(&state->map) &&
+			map_y >= 0 && map_y < map_pixel_h(&state->map));
 		int c = in_map ? map_x / CELL_SIZE : -1;
 		int r = in_map ? map_y / CELL_SIZE : -1;
 
@@ -921,8 +921,8 @@ void input_handle(GameState *state)
 
 			state->backpack_open = 0;
 			state->selected_slot = -1;
-			if (map_x >= 0 && map_x < MAP_PIXEL_W &&
-				map_y >= 0 && map_y < MAP_PIXEL_H) {
+			if (map_x >= 0 && map_x < map_pixel_w(&state->map) &&
+				map_y >= 0 && map_y < map_pixel_h(&state->map)) {
 				int c = map_x / CELL_SIZE;
 				int r = map_y / CELL_SIZE;
 

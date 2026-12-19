@@ -424,18 +424,52 @@ static void draw_floor(int c, int r)
 	solidrectangle(x, y, x + CELL_SIZE - 1, y + CELL_SIZE - 1);
 }
 
-static void draw_grid(void)
+/* 计算当前镜头下可见的格子范围，并对地图边界做裁剪；大尺寸地图只绘制可见区域 */
+static void visible_cell_range(const GameState *state, int *c0, int *c1, int *r0, int *r1)
+{
+	int cc0 = (-s_cam_x) / CELL_SIZE - 1;
+	int cc1 = (WIN_W - s_cam_x) / CELL_SIZE + 1;
+	int rr0 = (-s_cam_y) / CELL_SIZE - 1;
+	int rr1 = (WIN_H - s_cam_y) / CELL_SIZE + 1;
+
+	if (cc0 < 0)
+		cc0 = 0;
+	if (rr0 < 0)
+		rr0 = 0;
+	if (cc1 >= state->map.cols)
+		cc1 = state->map.cols - 1;
+	if (rr1 >= state->map.rows)
+		rr1 = state->map.rows - 1;
+	*c0 = cc0;
+	*c1 = cc1;
+	*r0 = rr0;
+	*r1 = rr1;
+}
+
+static void draw_grid(const GameState *state)
 {
 	int i;
+	int c0, c1, r0, r1;
+	int x0, x1, y0, y1;
+
+	visible_cell_range(state, &c0, &c1, &r0, &r1);
+	x0 = s_cam_x + c0 * CELL_SIZE;
+	x1 = s_cam_x + (c1 + 1) * CELL_SIZE - 1;
+	y0 = s_cam_y + r0 * CELL_SIZE;
+	y1 = s_cam_y + (r1 + 1) * CELL_SIZE - 1;
 
 	setlinecolor(COL_GRID);
 	setlinestyle(PS_SOLID, 2);
-	for (i = 1; i < COLS; i++)
-		line(s_cam_x + i * CELL_SIZE, s_cam_y,
-			s_cam_x + i * CELL_SIZE, s_cam_y + MAP_PIXEL_H - 1);
-	for (i = 1; i < ROWS; i++)
-		line(s_cam_x, s_cam_y + i * CELL_SIZE,
-			s_cam_x + MAP_PIXEL_W - 1, s_cam_y + i * CELL_SIZE);
+	for (i = c0; i <= c1 + 1; i++) {
+		if (i <= 0 || i >= state->map.cols)
+			continue;
+		line(s_cam_x + i * CELL_SIZE, y0, s_cam_x + i * CELL_SIZE, y1);
+	}
+	for (i = r0; i <= r1 + 1; i++) {
+		if (i <= 0 || i >= state->map.rows)
+			continue;
+		line(x0, s_cam_y + i * CELL_SIZE, x1, s_cam_y + i * CELL_SIZE);
+	}
 }
 
 /* 墙体由投影、主体、亮面、暗面四层叠出立体感 */
@@ -493,20 +527,23 @@ static void draw_map(const GameState *state)
 	DWORD now = (state->phase == PHASE_PAUSED) ? (DWORD)state->pause_tick : GetTickCount();
 	double t = (double)(now % (DWORD)COIN_SWING_PERIOD_MS) / COIN_SWING_PERIOD_MS;
 	int r, c;
+	int c0, c1, r0, r1;
 
-	for (r = 0; r < ROWS; r++)
-		for (c = 0; c < COLS; c++)
+	visible_cell_range(state, &c0, &c1, &r0, &r1);
+
+	for (r = r0; r <= r1; r++)
+		for (c = c0; c <= c1; c++)
 			draw_floor(c, r);
 
-	draw_grid();
+	draw_grid(state);
 
-	for (r = 0; r < ROWS; r++)
-		for (c = 0; c < COLS; c++)
+	for (r = r0; r <= r1; r++)
+		for (c = c0; c <= c1; c++)
 			if (state->map.tiles[r][c] == TILE_WALL)
 				draw_wall(c, r);
 
-	for (r = 0; r < ROWS; r++)
-		for (c = 0; c < COLS; c++) {
+	for (r = r0; r <= r1; r++)
+		for (c = c0; c <= c1; c++) {
 			char t = state->map.tiles[r][c];
 
 			if (t == TILE_PORTAL || t == TILE_MAGNET) {
@@ -519,8 +556,8 @@ static void draw_map(const GameState *state)
 			}
 		}
 
-	for (r = 0; r < ROWS; r++)
-		for (c = 0; c < COLS; c++) {
+	for (r = r0; r <= r1; r++)
+		for (c = c0; c <= c1; c++) {
 			if (state->map.tiles[r][c] == TILE_COIN) {
 				/* 按行列错开相位，避免所有金币整齐划一地同步摆动 */
 				double phase = (double)((r * 5 + c * 11) % 16) * (2.0 * COIN_PI / 16.0);
@@ -1334,19 +1371,21 @@ static void draw_splash(const GameState *state)
 {
 	int r, c, i;
 	int btn_x, btn_y, btn_w, btn_h;
+	int grid_cols = (WIN_W + CELL_SIZE - 1) / CELL_SIZE;
+	int grid_rows = (WIN_H + CELL_SIZE - 1) / CELL_SIZE;
 
 	/* 复用游戏内地砖网格作为背景，再整体压暗以突出标题与按钮 */
-	for (r = 0; r < ROWS; r++)
-		for (c = 0; c < COLS; c++) {
+	for (r = 0; r < grid_rows; r++)
+		for (c = 0; c < grid_cols; c++) {
 			setfillcolor(((c + r) % 2 == 0) ? COL_FLOOR_A : COL_FLOOR_B);
 			solidrectangle(c * CELL_SIZE, r * CELL_SIZE,
 				c * CELL_SIZE + CELL_SIZE - 1, r * CELL_SIZE + CELL_SIZE - 1);
 		}
 	setlinecolor(COL_GRID);
 	setlinestyle(PS_SOLID, 2);
-	for (i = 1; i < COLS; i++)
+	for (i = 1; i < grid_cols; i++)
 		line(i * CELL_SIZE, 0, i * CELL_SIZE, WIN_H - 1);
-	for (i = 1; i < ROWS; i++)
+	for (i = 1; i < grid_rows; i++)
 		line(0, i * CELL_SIZE, WIN_W - 1, i * CELL_SIZE);
 	dim_screen(0, 0, WIN_W, WIN_H);
 
@@ -1538,9 +1577,9 @@ static void draw_level_select(const GameState *state)
 	/* 背景细网格，与开屏界面呼应 */
 	setlinecolor(RGB(22, 26, 34));
 	setlinestyle(PS_SOLID, 1);
-	for (i = 1; i < COLS; i++)
+	for (i = 1; i < WIN_W / CELL_SIZE; i++)
 		line(i * CELL_SIZE, 0, i * CELL_SIZE, WIN_H - 1);
-	for (i = 1; i < ROWS; i++)
+	for (i = 1; i < WIN_H / CELL_SIZE; i++)
 		line(0, i * CELL_SIZE, WIN_W - 1, i * CELL_SIZE);
 
 	for (i = 0; i < state->level_count; i++)
