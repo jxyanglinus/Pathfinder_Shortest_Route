@@ -138,6 +138,56 @@ static int default_select_choice(const GameState *state)
 	return 0;
 }
 
+static int last_unlocked_index(const GameState *state)
+{
+	int i;
+	int last = 0;
+
+	for (i = 0; i < state->level_count; i++) {
+		if (state->levels[i].unlocked)
+			last = i;
+	}
+	return last;
+}
+
+static int select_max_scroll(const GameState *state)
+{
+	int total_rows = (state->level_count + LEVEL_CARD_COLS - 1) / LEVEL_CARD_COLS;
+	int max_scroll = total_rows - LEVEL_VISIBLE_ROWS;
+
+	return max_scroll > 0 ? max_scroll : 0;
+}
+
+static void select_clamp_scroll(GameState *state)
+{
+	int max_scroll = select_max_scroll(state);
+
+	if (state->select_scroll_row < 0)
+		state->select_scroll_row = 0;
+	if (state->select_scroll_row > max_scroll)
+		state->select_scroll_row = max_scroll;
+}
+
+static void select_ensure_visible(GameState *state, int index)
+{
+	int row;
+
+	if (index < 0 || index >= state->level_count)
+		return;
+	row = index / LEVEL_CARD_COLS;
+	if (row < state->select_scroll_row)
+		state->select_scroll_row = row;
+	else if (row >= state->select_scroll_row + LEVEL_VISIBLE_ROWS)
+		state->select_scroll_row = row - LEVEL_VISIBLE_ROWS + 1;
+	select_clamp_scroll(state);
+}
+
+static void select_scroll_by(GameState *state, int delta)
+{
+	state->select_scroll_row += delta;
+	select_clamp_scroll(state);
+}
+
 static void clear_session_flags(GameState *state)
 {
 	state->backpack_open = 0;
@@ -157,6 +207,8 @@ static void switch_screen(GameState *state, AppScreen screen)
 	state->screen = screen;
 	reset_pointer_state();
 	clear_session_flags(state);
+	state->select_scroll_drag = 0;
+	state->select_scroll_grab = 0;
 }
 
 static void go_splash(GameState *state)
@@ -166,11 +218,25 @@ static void go_splash(GameState *state)
 	state->splash_choice = SPLASH_START;
 }
 
-static void go_level_select(GameState *state)
+/* preserve=1 时保留上次选中与滚动位置（从局内返回），否则定位到默认推荐关卡 */
+static void go_level_select(GameState *state, int preserve)
 {
 	switch_screen(state, SCREEN_LEVEL_SELECT);
 	state->phase = PHASE_PLAYING;
-	state->select_choice = default_select_choice(state);
+	if (!preserve) {
+		int row;
+
+		state->select_choice = default_select_choice(state);
+		row = state->select_choice / LEVEL_CARD_COLS;
+		state->select_scroll_row = row - LEVEL_VISIBLE_ROWS / 2;
+		if (state->select_scroll_row < 0)
+			state->select_scroll_row = 0;
+		select_clamp_scroll(state);
+	} else {
+		select_clamp_scroll(state);
+		if (state->select_choice >= 0 && state->select_choice < state->level_count)
+			select_ensure_visible(state, state->select_choice);
+	}
 }
 
 static void enter_level(GameState *state, int index)
@@ -537,7 +603,7 @@ static void confirm_cleared_choice(GameState *state)
 		game_reset(state);
 		break;
 	case CHOICE_LEVEL_SELECT:
-		go_level_select(state);
+		go_level_select(state, 1);
 		break;
 	case CHOICE_EXIT:
 		state->quit = 1;
@@ -559,7 +625,7 @@ static void confirm_pause_choice(GameState *state)
 		game_reset(state);
 		break;
 	case PAUSE_LEVEL_SELECT:
-		go_level_select(state);
+		go_level_select(state, 1);
 		break;
 	case PAUSE_SPLASH:
 		go_splash(state);
@@ -593,7 +659,7 @@ static void handle_splash_mouse(GameState *state, const ExMessage *msg)
 		if (s_mouse_pressed >= 0 && hit == s_mouse_pressed) {
 			state->splash_choice = hit;
 			if (hit == SPLASH_START)
-				go_level_select(state);
+				go_level_select(state, 0);
 			else
 				state->quit = 1;
 		}
@@ -610,14 +676,53 @@ static int select_choice_usable(const GameState *state, int hit)
 	return hit < state->level_count && state->levels[hit].unlocked;
 }
 
-/* 关卡选择的鼠标交互：悬停已解锁卡片或返回按钮即选中，点击触发 */
+/* 关卡选择的鼠标交互：悬停已解锁卡片或返回按钮即选中，点击触发；支持滚轮与滚动条拖动 */
 static void handle_select_mouse(GameState *state, const ExMessage *msg)
 {
 	int hit;
 
+	if (msg->message == WM_MOUSEWHEEL) {
+		if (state->select_scroll_drag)
+			return;
+		if (msg->wheel > 0)
+			select_scroll_by(state, -1);
+		else if (msg->wheel < 0)
+			select_scroll_by(state, 1);
+		return;
+	}
+
 	if (msg->message != WM_MOUSEMOVE && msg->message != WM_LBUTTONDOWN &&
 		msg->message != WM_LBUTTONUP)
 		return;
+
+	if (state->select_scroll_drag) {
+		if (msg->message == WM_MOUSEMOVE) {
+			state->select_scroll_row = level_select_scrollbar_row(state,
+				msg->y, state->select_scroll_grab);
+			select_clamp_scroll(state);
+		} else if (msg->message == WM_LBUTTONUP) {
+			state->select_scroll_drag = 0;
+		}
+		s_mouse_pressed = -1;
+		return;
+	}
+
+	if (msg->message == WM_LBUTTONDOWN) {
+		int sb = level_select_scrollbar_hit(state, msg->x, msg->y);
+
+		if (sb == 2) {
+			state->select_scroll_drag = 1;
+			state->select_scroll_grab = level_select_scrollbar_grab(state, msg->y);
+			s_mouse_pressed = -1;
+			return;
+		}
+		if (sb == 1 || sb == 3) {
+			select_scroll_by(state,
+				sb == 1 ? -LEVEL_VISIBLE_ROWS : LEVEL_VISIBLE_ROWS);
+			s_mouse_pressed = -1;
+			return;
+		}
+	}
 
 	hit = level_select_hit(state, msg->x, msg->y);
 	if (msg->message == WM_MOUSEMOVE) {
@@ -772,7 +877,7 @@ static void handle_splash_keys(GameState *state, int foreground)
 		state->splash_choice = (state->splash_choice == SPLASH_START) ? SPLASH_EXIT : SPLASH_START;
 	if (enter) {
 		if (state->splash_choice == SPLASH_START)
-			go_level_select(state);
+			go_level_select(state, 0);
 		else
 			state->quit = 1;
 	}
@@ -784,6 +889,10 @@ static void handle_select_keys(GameState *state, int foreground)
 	int right = poll_key_edge('D', foreground) | poll_key_edge(VK_RIGHT, foreground);
 	int up = poll_key_edge('W', foreground) | poll_key_edge(VK_UP, foreground);
 	int down = poll_key_edge('S', foreground) | poll_key_edge(VK_DOWN, foreground);
+	int page_up = poll_key_edge(VK_PRIOR, foreground);
+	int page_down = poll_key_edge(VK_NEXT, foreground);
+	int home = poll_key_edge(VK_HOME, foreground);
+	int end = poll_key_edge(VK_END, foreground);
 	int enter = poll_key_edge(VK_RETURN, foreground);
 	int esc = poll_key_edge(VK_ESCAPE, foreground);
 	int cur = state->select_choice;
@@ -804,6 +913,7 @@ static void handle_select_keys(GameState *state, int foreground)
 			for (i = cur + dir; i >= 0 && i < n; i += dir) {
 				if (state->levels[i].unlocked) {
 					state->select_choice = i;
+					select_ensure_visible(state, i);
 					break;
 				}
 			}
@@ -813,16 +923,47 @@ static void handle_select_keys(GameState *state, int foreground)
 
 	if (down) {
 		if (cur < n) {
-			if (cur + LEVEL_CARD_COLS < n && state->levels[cur + LEVEL_CARD_COLS].unlocked)
+			if (cur + LEVEL_CARD_COLS < n &&
+				state->levels[cur + LEVEL_CARD_COLS].unlocked) {
 				state->select_choice = cur + LEVEL_CARD_COLS;
-			else
+				select_ensure_visible(state, state->select_choice);
+			} else {
 				state->select_choice = n;
+			}
 		}
 	} else if (up) {
-		if (cur == n)
+		if (cur == n) {
 			state->select_choice = default_select_choice(state);
-		else if (cur >= LEVEL_CARD_COLS && state->levels[cur - LEVEL_CARD_COLS].unlocked)
+			select_ensure_visible(state, state->select_choice);
+		} else if (cur >= LEVEL_CARD_COLS &&
+			state->levels[cur - LEVEL_CARD_COLS].unlocked) {
 			state->select_choice = cur - LEVEL_CARD_COLS;
+			select_ensure_visible(state, state->select_choice);
+		}
+	}
+
+	if (page_down || page_up) {
+		cur = state->select_choice;
+		if (cur >= 0 && cur < n) {
+			int last = last_unlocked_index(state);
+			int target = cur + (page_down ? 1 : -1) *
+				LEVEL_VISIBLE_ROWS * LEVEL_CARD_COLS;
+
+			if (target < 0)
+				target = 0;
+			if (target > last)
+				target = last;
+			state->select_choice = target;
+			select_ensure_visible(state, target);
+		}
+	}
+
+	if (home) {
+		state->select_choice = 0;
+		select_ensure_visible(state, 0);
+	} else if (end) {
+		state->select_choice = last_unlocked_index(state);
+		select_ensure_visible(state, state->select_choice);
 	}
 
 	if (enter) {
@@ -1015,7 +1156,7 @@ void input_handle(GameState *state)
 	} else if (state->phase == PHASE_FATAL) {
 		if (poll_key_edge(VK_RETURN, foreground)) {
 			if (state->fatal_from_select)
-				go_level_select(state);
+				go_level_select(state, 1);
 			else
 				state->quit = 1;
 		}

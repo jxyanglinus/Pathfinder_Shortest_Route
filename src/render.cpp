@@ -1620,9 +1620,14 @@ static void draw_splash(const GameState *state)
 	}
 }
 
-/* 关卡选择布局：3 列卡片网格 + 底部返回按钮 */
-#define LEVEL_CARD_W     300
-#define LEVEL_CARD_GAP_X 40
+/* 关卡选择布局：4 列 × 3 行紧凑卡片视口，超出后垂直滚动；底部固定返回按钮 */
+#define LEVEL_CARD_W     250
+#define LEVEL_CARD_H     168
+#define LEVEL_CARD_GAP_X 20
+#define LEVEL_CARD_GAP_Y 18
+#define LEVEL_VIEW_TOP   136
+#define LEVEL_SCROLL_W   12
+#define LEVEL_SCROLL_X   (WIN_W - 52)
 
 typedef struct {
 	int x;
@@ -1631,32 +1636,77 @@ typedef struct {
 	int h;
 } CardRect;
 
-static void level_select_metrics(int count, int *left, int *top, int *card_h, int *gap_y)
-{
-	int rows = (count + LEVEL_CARD_COLS - 1) / LEVEL_CARD_COLS;
-	int total_w = LEVEL_CARD_COLS * LEVEL_CARD_W + (LEVEL_CARD_COLS - 1) * LEVEL_CARD_GAP_X;
+typedef struct {
+	int x;
+	int y;
+	int w;
+	int h;
+	int thumb_y;
+	int thumb_h;
+	int total_rows;
+	int max_scroll;
+} LevelScrollMetrics;
 
-	*left = (WIN_W - total_w) / 2;
-	if (rows <= 1) {
-		*top = 176;
-		*card_h = 344;
-		*gap_y = 0;
-	} else {
-		*top = 148;
-		*card_h = 232;
-		*gap_y = 20;
-	}
+static int level_grid_left(void)
+{
+	int total_w = LEVEL_CARD_COLS * LEVEL_CARD_W +
+		(LEVEL_CARD_COLS - 1) * LEVEL_CARD_GAP_X;
+
+	return (WIN_W - total_w) / 2;
 }
 
-static void level_card_rect(int count, int index, CardRect *rc)
+static int level_view_h(void)
 {
-	int left, top, card_h, gap_y;
+	return LEVEL_VISIBLE_ROWS * LEVEL_CARD_H +
+		(LEVEL_VISIBLE_ROWS - 1) * LEVEL_CARD_GAP_Y;
+}
 
-	level_select_metrics(count, &left, &top, &card_h, &gap_y);
+static int level_total_rows(const GameState *state)
+{
+	return (state->level_count + LEVEL_CARD_COLS - 1) / LEVEL_CARD_COLS;
+}
+
+static int level_max_scroll(const GameState *state)
+{
+	int max_scroll = level_total_rows(state) - LEVEL_VISIBLE_ROWS;
+
+	return max_scroll > 0 ? max_scroll : 0;
+}
+
+static void level_scroll_metrics(const GameState *state, LevelScrollMetrics *m)
+{
+	int span;
+
+	m->x = LEVEL_SCROLL_X;
+	m->y = LEVEL_VIEW_TOP;
+	m->w = LEVEL_SCROLL_W;
+	m->h = level_view_h();
+	m->total_rows = level_total_rows(state);
+	m->max_scroll = level_max_scroll(state);
+	if (m->max_scroll <= 0) {
+		m->thumb_y = m->y;
+		m->thumb_h = m->h;
+		return;
+	}
+	m->thumb_h = m->h * LEVEL_VISIBLE_ROWS / m->total_rows;
+	if (m->thumb_h < 48)
+		m->thumb_h = 48;
+	if (m->thumb_h > m->h)
+		m->thumb_h = m->h;
+	span = m->h - m->thumb_h;
+	m->thumb_y = m->y + span * state->select_scroll_row / m->max_scroll;
+}
+
+static void level_card_rect(const GameState *state, int index, CardRect *rc)
+{
+	int row = index / LEVEL_CARD_COLS;
+	int col = index % LEVEL_CARD_COLS;
+
 	rc->w = LEVEL_CARD_W;
-	rc->h = card_h;
-	rc->x = left + (index % LEVEL_CARD_COLS) * (LEVEL_CARD_W + LEVEL_CARD_GAP_X);
-	rc->y = top + (index / LEVEL_CARD_COLS) * (card_h + gap_y);
+	rc->h = LEVEL_CARD_H;
+	rc->x = level_grid_left() + col * (LEVEL_CARD_W + LEVEL_CARD_GAP_X);
+	rc->y = LEVEL_VIEW_TOP +
+		(row - state->select_scroll_row) * (LEVEL_CARD_H + LEVEL_CARD_GAP_Y);
 }
 
 static void level_back_rect(int *x, int *y, int *w, int *h)
@@ -1671,20 +1721,81 @@ int level_select_hit(const GameState *state, int mx, int my)
 {
 	int i;
 	int bx, by, bw, bh;
+	int start = state->select_scroll_row * LEVEL_CARD_COLS;
+	int end = start + LEVEL_VISIBLE_ROWS * LEVEL_CARD_COLS;
 
 	level_back_rect(&bx, &by, &bw, &bh);
 	if (mx >= bx && mx <= bx + bw && my >= by && my <= by + bh)
 		return state->level_count;
 
-	for (i = 0; i < state->level_count; i++) {
+	if (end > state->level_count)
+		end = state->level_count;
+	if (my < LEVEL_VIEW_TOP || my > LEVEL_VIEW_TOP + level_view_h())
+		return -1;
+
+	for (i = start; i < end; i++) {
 		CardRect rc;
 
-		level_card_rect(state->level_count, i, &rc);
+		level_card_rect(state, i, &rc);
 		if (mx >= rc.x && mx <= rc.x + rc.w && my >= rc.y && my <= rc.y + rc.h)
 			return i;
 	}
 
 	return -1;
+}
+
+int level_select_scrollbar_hit(const GameState *state, int mx, int my)
+{
+	LevelScrollMetrics m;
+
+	level_scroll_metrics(state, &m);
+	if (m.max_scroll <= 0)
+		return 0;
+	if (mx < m.x - 4 || mx > m.x + m.w + 4 || my < m.y || my > m.y + m.h)
+		return 0;
+	if (my >= m.thumb_y && my <= m.thumb_y + m.thumb_h)
+		return 2;
+	return my < m.thumb_y ? 1 : 3;
+}
+
+int level_select_scrollbar_grab(const GameState *state, int my)
+{
+	LevelScrollMetrics m;
+	int grab;
+
+	level_scroll_metrics(state, &m);
+	grab = my - m.thumb_y;
+	if (grab < 0)
+		grab = 0;
+	if (grab > m.thumb_h)
+		grab = m.thumb_h;
+	return grab;
+}
+
+int level_select_scrollbar_row(const GameState *state, int my, int grab)
+{
+	LevelScrollMetrics m;
+	int span;
+	int y;
+	int row;
+
+	level_scroll_metrics(state, &m);
+	if (m.max_scroll <= 0)
+		return 0;
+	span = m.h - m.thumb_h;
+	if (span <= 0)
+		return 0;
+	y = my - grab - m.y;
+	if (y < 0)
+		y = 0;
+	if (y > span)
+		y = span;
+	row = (int)((double)y * (double)m.max_scroll / (double)span + 0.5);
+	if (row < 0)
+		row = 0;
+	if (row > m.max_scroll)
+		row = m.max_scroll;
+	return row;
 }
 
 static void draw_lock_icon(int cx, int cy, COLORREF color)
@@ -1706,66 +1817,66 @@ static void draw_level_card(const GameState *state, int index)
 	int cx;
 	char buf[64];
 
-	level_card_rect(state->level_count, index, &rc);
+	level_card_rect(state, index, &rc);
 	cx = rc.x + rc.w / 2;
 
 	setfillcolor(RGB(8, 10, 14));
 	setlinecolor(RGB(8, 10, 14));
-	fillroundrect(rc.x + 6, rc.y + 8, rc.x + rc.w + 6, rc.y + rc.h + 8, 24, 24);
+	fillroundrect(rc.x + 5, rc.y + 7, rc.x + rc.w + 5, rc.y + rc.h + 7, 20, 20);
 
 	if (!lv->unlocked) {
-		draw_round_box(rc.x, rc.y, rc.x + rc.w, rc.y + rc.h, 16,
+		draw_round_box(rc.x, rc.y, rc.x + rc.w, rc.y + rc.h, 14,
 			RGB(22, 26, 34), RGB(44, 50, 64));
 	} else {
-		draw_round_box(rc.x, rc.y, rc.x + rc.w, rc.y + rc.h, 16,
+		draw_round_box(rc.x, rc.y, rc.x + rc.w, rc.y + rc.h, 14,
 			selected ? RGB(34, 42, 58) : COL_UI_BG,
 			selected ? COL_ACCENT : COL_UI_BORDER);
 	}
 	if (selected && lv->unlocked) {
 		setlinecolor(COL_ACCENT);
 		setlinestyle(PS_SOLID, 3);
-		roundrect(rc.x, rc.y, rc.x + rc.w, rc.y + rc.h, 32, 32);
+		roundrect(rc.x, rc.y, rc.x + rc.w, rc.y + rc.h, 28, 28);
 	}
 
 	setfillcolor(lv->cleared ? COL_END : (lv->unlocked ? COL_ACCENT : RGB(52, 58, 72)));
-	solidrectangle(rc.x + 18, rc.y + 2, rc.x + rc.w - 18, rc.y + 6);
+	solidrectangle(rc.x + 16, rc.y + 2, rc.x + rc.w - 16, rc.y + 6);
 
 	snprintf(buf, sizeof(buf), "第 %d 关", lv->id);
-	ui_font(20, FW_NORMAL);
+	ui_font(17, FW_NORMAL);
 	settextcolor(lv->unlocked ? COL_TEXT_DIM : RGB(84, 92, 108));
-	text_center(cx, rc.y + 28, buf);
+	text_center(cx, rc.y + 22, buf);
 
 	if (!lv->unlocked) {
-		draw_lock_icon(cx, rc.y + rc.h / 2 - 10, RGB(96, 104, 122));
-		ui_font(20, FW_NORMAL);
+		draw_lock_icon(cx, rc.y + 76, RGB(96, 104, 122));
+		ui_font(15, FW_NORMAL);
 		settextcolor(RGB(100, 108, 126));
-		text_center(cx, rc.y + rc.h - 86, "通关上一关后解锁");
+		text_center(cx, rc.y + rc.h - 28, "通关上一关后解锁");
 		return;
 	}
 
-	ui_font(34, FW_BOLD);
+	ui_font(26, FW_BOLD);
 	settextcolor(COL_TITLE);
-	text_center(cx, rc.y + 64, lv->name);
+	text_center(cx, rc.y + 52, lv->name);
 
 	if (lv->cleared) {
-		ui_font(22, FW_BOLD);
+		ui_font(18, FW_BOLD);
 		settextcolor(COL_END);
-		text_center(cx, rc.y + rc.h - 138, "已通关");
+		text_center(cx, rc.y + 88, "已通关");
 
-		ui_font(22, FW_NORMAL);
+		ui_font(16, FW_NORMAL);
 		settextcolor(COL_TEXT);
 		snprintf(buf, sizeof(buf), "最佳步数：%d", lv->best_steps);
-		text_center(cx, rc.y + rc.h - 96, buf);
+		text_center(cx, rc.y + 118, buf);
 		snprintf(buf, sizeof(buf), "最佳金币：%d", lv->best_coins);
-		text_center(cx, rc.y + rc.h - 60, buf);
+		text_center(cx, rc.y + 144, buf);
 	} else {
-		ui_font(22, FW_NORMAL);
+		ui_font(20, FW_NORMAL);
 		settextcolor(COL_ACCENT);
-		text_center(cx, rc.y + rc.h - 104, "可进入");
+		text_center(cx, rc.y + 96, "可进入");
 
-		ui_font(18, FW_NORMAL);
+		ui_font(14, FW_NORMAL);
 		settextcolor(COL_TEXT_DIM);
-		text_center(cx, rc.y + rc.h - 64, "按 Enter 或点击进入");
+		text_center(cx, rc.y + 130, "按 Enter 或点击进入");
 	}
 }
 
@@ -1774,7 +1885,9 @@ static void draw_level_select(const GameState *state)
 	int i;
 	int cleared = 0;
 	int bx, by, bw, bh;
-	char buf[64];
+	int start, end;
+	int max_scroll;
+	char buf[96];
 
 	/* 背景细网格，与开屏界面呼应 */
 	setlinecolor(RGB(22, 26, 34));
@@ -1790,15 +1903,39 @@ static void draw_level_select(const GameState *state)
 
 	ui_font(44, FW_BOLD);
 	settextcolor(COL_TITLE);
-	text_center(WIN_W / 2, 42, "选择关卡");
+	text_center(WIN_W / 2, 38, "选择关卡");
 
 	snprintf(buf, sizeof(buf), "已通关 %d / %d", cleared, state->level_count);
 	ui_font(22, FW_NORMAL);
 	settextcolor(COL_TEXT_DIM);
-	text_center(WIN_W / 2, 108, buf);
+	text_center(WIN_W / 2, 100, buf);
 
-	for (i = 0; i < state->level_count; i++)
+	start = state->select_scroll_row * LEVEL_CARD_COLS;
+	end = start + LEVEL_VISIBLE_ROWS * LEVEL_CARD_COLS;
+	if (end > state->level_count)
+		end = state->level_count;
+	for (i = start; i < end; i++)
 		draw_level_card(state, i);
+
+	max_scroll = level_max_scroll(state);
+	if (max_scroll > 0) {
+		LevelScrollMetrics sm;
+
+		level_scroll_metrics(state, &sm);
+		setfillcolor(RGB(20, 24, 34));
+		setlinecolor(RGB(20, 24, 34));
+		fillroundrect(sm.x, sm.y, sm.x + sm.w, sm.y + sm.h, 8, 8);
+		setfillcolor(state->select_scroll_drag ? COL_ACCENT : RGB(86, 104, 132));
+		setlinecolor(state->select_scroll_drag ? COL_ACCENT : RGB(86, 104, 132));
+		fillroundrect(sm.x, sm.thumb_y, sm.x + sm.w, sm.thumb_y + sm.thumb_h, 8, 8);
+
+		snprintf(buf, sizeof(buf), "当前显示：第 %d-%d 关（共 %d 关）",
+			state->levels[start].id, state->levels[end - 1].id,
+			state->level_count);
+		ui_font(15, FW_NORMAL);
+		settextcolor(COL_TEXT_DIM);
+		text_center(WIN_W / 2, WIN_H - 100, buf);
+	}
 
 	level_back_rect(&bx, &by, &bw, &bh);
 	draw_button(bx, by, bw, bh, "返回主菜单",

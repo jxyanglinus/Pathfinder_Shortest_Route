@@ -46,9 +46,10 @@
 #define ITEM_MAGNET    2
 #define ITEM_LAMP      3
 
-/* 关卡清单上限与关卡选择卡片列数 */
-#define LEVEL_MAX       16
-#define LEVEL_CARD_COLS 3
+/* 关卡清单上限与关卡选择网格布局：4 列 × 3 行可见，超出后垂直滚动 */
+#define LEVEL_MAX          256
+#define LEVEL_CARD_COLS    4
+#define LEVEL_VISIBLE_ROWS 3
 
 /* 地图加载结果 */
 typedef enum {
@@ -181,6 +182,9 @@ typedef struct {
 	int fatal_from_select;
 	int splash_choice;
 	int select_choice;
+	int select_scroll_row;
+	int select_scroll_drag;
+	int select_scroll_grab;
 	int pause_choice;
 	unsigned long pause_tick;
 	MapData map;

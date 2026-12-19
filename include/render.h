@@ -12,6 +12,15 @@ int splash_hit_button(int mx, int my);
 /* 关卡选择命中检测，返回关卡下标或 level_count（返回主菜单），未命中返回 -1 */
 int level_select_hit(const GameState *state, int mx, int my);
 
+/* 关卡选择滚动条命中检测：0 未命中，1 滑块上方轨道，2 滑块，3 滑块下方轨道 */
+int level_select_scrollbar_hit(const GameState *state, int mx, int my);
+
+/* 按下滚动条滑块时鼠标在滑块内的纵向偏移 */
+int level_select_scrollbar_grab(const GameState *state, int my);
+
+/* 按滚动条滑块纵向位置换算应滚动到的行 */
+int level_select_scrollbar_row(const GameState *state, int my, int grab);
+
 /* 局内菜单按钮命中检测，返回 PAUSE_*，未命中返回 -1 */
 int pause_hit_button(int mx, int my);
 
