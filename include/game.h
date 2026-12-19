@@ -20,6 +20,7 @@
 #define FOG_CLEAR_TOTAL_MS 8000
 #define FOG_CLEAR_OPEN_MS 250
 #define FOG_CLEAR_HOLD_MS 6000
+#define FOG_CLEAR_REFRESH_HOLD_MS 8000
 #define FOG_CLEAR_CLOSE_MS 1750
 #define FOG_CLEAR_MAX_RADIUS 800.0
 
@@ -200,6 +201,7 @@ typedef struct {
 	unsigned long move_anim_start;
 	int fog_clear_active;
 	unsigned long fog_clear_start;
+	unsigned long fog_clear_hold_ms;
 } GameState;
 
 /* 镜头偏移：玩家所在格像素中心对齐窗口中心，地图世界坐标加偏移即屏幕坐标 */

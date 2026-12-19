@@ -1414,11 +1414,14 @@ static void apply_fog_mask(const GameState *state)
 	double clear_radius = -1.0;
 	int r, c, x, y;
 
-	/* 临时清雾：0.25s 扩散到全屏，保持 6s，最后 1.75s 收缩回 225px 常规视野 */
+	/* 临时清雾：0.25s 扩散到全屏，保持全清（首次 6s，刷新后 8s），最后 1.75s 收缩回 225px 常规视野 */
 	if (state->fog_clear_active) {
 		unsigned long elapsed = now - state->fog_clear_start;
+		unsigned long hold_end =
+			(unsigned long)FOG_CLEAR_OPEN_MS + state->fog_clear_hold_ms;
+		unsigned long total = hold_end + (unsigned long)FOG_CLEAR_CLOSE_MS;
 
-		if (elapsed < (unsigned long)FOG_CLEAR_TOTAL_MS) {
+		if (elapsed < total) {
 			if (elapsed < (unsigned long)FOG_CLEAR_OPEN_MS) {
 				double t = (double)elapsed / (double)FOG_CLEAR_OPEN_MS;
 				double u = 1.0 - t;
@@ -1426,13 +1429,11 @@ static void apply_fog_mask(const GameState *state)
 
 				clear_radius = (double)FOG_VIEW_RADIUS +
 					eased * (FOG_CLEAR_MAX_RADIUS - (double)FOG_VIEW_RADIUS);
-			} else if (elapsed <
-				(unsigned long)(FOG_CLEAR_OPEN_MS + FOG_CLEAR_HOLD_MS)) {
+			} else if (elapsed < hold_end) {
 				/* 全清阶段：直接保持原画面 */
 				return;
 			} else {
-				double t = (double)(elapsed -
-					(unsigned long)(FOG_CLEAR_OPEN_MS + FOG_CLEAR_HOLD_MS)) /
+				double t = (double)(elapsed - hold_end) /
 					(double)FOG_CLEAR_CLOSE_MS;
 				double eased;
 

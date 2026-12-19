@@ -113,6 +113,7 @@ void game_reset(GameState *state)
 	state->move_anim_start = 0;
 	state->fog_clear_active = 0;
 	state->fog_clear_start = 0;
+	state->fog_clear_hold_ms = FOG_CLEAR_HOLD_MS;
 	state->pause_choice = PAUSE_RESUME;
 	state->pause_tick = 0;
 
@@ -328,7 +329,9 @@ static void use_slot_item(GameState *state, int slot)
 	} else if (item == ITEM_LAMP) {
 		unsigned long now = GetTickCount();
 		int active = state->fog_clear_active &&
-			(now - state->fog_clear_start) < (unsigned long)FOG_CLEAR_TOTAL_MS;
+			(now - state->fog_clear_start) <
+			(unsigned long)(FOG_CLEAR_OPEN_MS + state->fog_clear_hold_ms +
+				FOG_CLEAR_CLOSE_MS);
 
 		state->backpack[slot] = ITEM_NONE;
 		/* 立即收起背包并恢复正常彩色，完整展示迷雾退散 */
@@ -342,11 +345,13 @@ static void use_slot_item(GameState *state, int slot)
 		s_discard_pressed = -1;
 
 		if (active) {
-			/* 已处于解除状态：不重播退散，直接刷新为全清 6 秒后收缩 */
+			/* 已处于解除状态：不重播退散，直接刷新为全清 8 秒后收缩 */
 			state->fog_clear_start = now - (unsigned long)FOG_CLEAR_OPEN_MS;
+			state->fog_clear_hold_ms = FOG_CLEAR_REFRESH_HOLD_MS;
 		} else {
 			state->fog_clear_active = 1;
 			state->fog_clear_start = now;
+			state->fog_clear_hold_ms = FOG_CLEAR_HOLD_MS;
 		}
 	}
 }
