@@ -4,7 +4,9 @@
 #include <windows.h>
 #include <math.h>
 
-/* 地图尺寸上限、格子与窗口像素尺寸：每关地图的行列数由地图文件决定 */
+/* 地图尺寸上下限、格子与窗口像素尺寸：每关地图的行列数由地图文件决定 */
+#define MAP_MIN_COLS 5
+#define MAP_MIN_ROWS 5
 #define MAP_MAX_COLS 64
 #define MAP_MAX_ROWS 64
 #define CELL_SIZE    100

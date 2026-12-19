@@ -244,12 +244,12 @@ MapStatus map_load(MapData *map, const char *relative_path)
 
 	line_count = format_lines(buf, size, lines);
 	free(buf);
-	if (line_count < 3 || line_count > MAP_MAX_ROWS)
+	if (line_count < MAP_MIN_ROWS || line_count > MAP_MAX_ROWS)
 		return MAP_ERR_FORMAT;
 
 	rows = line_count;
 	cols = (int)strlen(lines[0]);
-	if (cols < 3 || cols > MAP_MAX_COLS)
+	if (cols < MAP_MIN_COLS || cols > MAP_MAX_COLS)
 		return MAP_ERR_FORMAT;
 
 	for (r = 0; r < rows; r++) {
