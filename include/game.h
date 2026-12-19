@@ -13,6 +13,11 @@
 #define WIN_W        1200
 #define WIN_H        800
 
+/* 单格移动过渡：角色滑动时长、镜头缓动时间常数与最大滞后距离 */
+#define MOVE_ANIM_MS      160
+#define CAM_FOLLOW_TAU_MS 90.0
+#define CAM_MAX_LAG       72.0
+
 /* 迷雾地图与雾灯：玩家可见半径、雾灯照明半径与清雾过渡时间轴 */
 #define FOG_VIEW_RADIUS 225
 #define FOG_LAMP_RADIUS 100
@@ -211,6 +216,13 @@ typedef struct {
 	unsigned long gray_trans_start;
 	double gray_trans_from;
 	unsigned long move_anim_start;
+	int move_active;
+	double move_from_x;
+	double move_from_y;
+	unsigned long move_start;
+	double cam_x;
+	double cam_y;
+	unsigned long cam_tick;
 	int fog_clear_phase;
 	unsigned long fog_clear_phase_start;
 	unsigned long fog_clear_open_ms;
@@ -287,15 +299,45 @@ static double fog_clear_radius_at(const GameState *state, unsigned long now)
 	return -1.0;
 }
 
-/* 镜头偏移：玩家所在格像素中心对齐窗口中心，地图世界坐标加偏移即屏幕坐标 */
+/* 暂停时冻结动画时间：使用打开菜单那一刻的时间戳 */
+static unsigned long anim_time_now(const GameState *state)
+{
+	return (state->phase == PHASE_PAUSED) ? state->pause_tick : GetTickCount();
+}
+
+/* 玩家当前渲染位置的世界像素中心：普通移动按缓出曲线从起点滑向目标格 */
+static void player_render_center(const GameState *state, unsigned long now,
+	double *wx, double *wy)
+{
+	double to_x = state->player_col * CELL_SIZE + CELL_SIZE / 2.0;
+	double to_y = state->player_row * CELL_SIZE + CELL_SIZE / 2.0;
+
+	if (state->move_active && state->move_start != 0) {
+		unsigned long elapsed = now >= state->move_start ? now - state->move_start : 0;
+
+		if (elapsed < (unsigned long)MOVE_ANIM_MS) {
+			double t = (double)elapsed / (double)MOVE_ANIM_MS;
+			double u = 1.0 - t;
+			double eased = 1.0 - u * u;
+
+			*wx = state->move_from_x + (to_x - state->move_from_x) * eased;
+			*wy = state->move_from_y + (to_y - state->move_from_y) * eased;
+			return;
+		}
+	}
+	*wx = to_x;
+	*wy = to_y;
+}
+
+/* 镜头偏移：镜头中心（缓动跟随玩家渲染位置）对齐窗口中心，地图世界坐标加偏移即屏幕坐标 */
 static int camera_offset_x(const GameState *state)
 {
-	return WIN_W / 2 - (state->player_col * CELL_SIZE + CELL_SIZE / 2);
+	return WIN_W / 2 - (int)(state->cam_x + 0.5);
 }
 
 static int camera_offset_y(const GameState *state)
 {
-	return WIN_H / 2 - (state->player_row * CELL_SIZE + CELL_SIZE / 2);
+	return WIN_H / 2 - (int)(state->cam_y + 0.5);
 }
 
 /* 当前过渡半径：打开时从起始半径缓出到全屏，收起时从起始半径平滑收缩回角色中心 */

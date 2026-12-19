@@ -115,6 +115,14 @@ void game_reset(GameState *state)
 	state->gray_trans_start = 0;
 	state->gray_trans_from = 0.0;
 	state->move_anim_start = 0;
+	state->move_active = 0;
+	state->move_from_x = 0.0;
+	state->move_from_y = 0.0;
+	state->move_start = 0;
+	state->cam_x = state->player_col * CELL_SIZE + CELL_SIZE / 2.0;
+	state->cam_y = state->player_row * CELL_SIZE + CELL_SIZE / 2.0;
+	state->cam_tick = GetTickCount();
+	state->play_menu_hover = 0;
 	state->fog_clear_phase = FOG_CLEAR_NONE;
 	state->fog_clear_phase_start = 0;
 	state->fog_clear_open_ms = FOG_CLEAR_OPEN_MS;
@@ -314,10 +322,22 @@ static void collect_coin_at(GameState *state, int c, int r)
 	}
 }
 
+/* 移动到达当前逻辑格后的效果：收集金币，踏入终点则结算 */
+static void finish_arrival_effects(GameState *state)
+{
+	collect_coin_at(state, state->player_col, state->player_row);
+	if (state->map.tiles[state->player_row][state->player_col] == TILE_END)
+		on_level_cleared(state);
+}
+
+/* 普通移动：逻辑位置立即更新，渲染位置在 MOVE_ANIM_MS 内滑动到目标格；
+   移动中可连续输入，开始下一格前先结算上一格的到达效果 */
 static void try_move(GameState *state, int dc, int dr)
 {
 	int nc = state->player_col + dc;
 	int nr = state->player_row + dr;
+	unsigned long now;
+	double from_x, from_y;
 
 	if (nc < 0 || nc >= state->map.cols || nr < 0 || nr >= state->map.rows)
 		return;
@@ -325,15 +345,79 @@ static void try_move(GameState *state, int dc, int dr)
 	if (state->map.tiles[nr][nc] == TILE_WALL)
 		return;
 
+	now = GetTickCount();
+	player_render_center(state, now, &from_x, &from_y);
+
+	if (state->move_active) {
+		finish_arrival_effects(state);
+		if (state->phase != PHASE_PLAYING) {
+			state->move_active = 0;
+			state->move_start = 0;
+			state->cam_x = state->player_col * CELL_SIZE + CELL_SIZE / 2.0;
+			state->cam_y = state->player_row * CELL_SIZE + CELL_SIZE / 2.0;
+			state->cam_tick = now;
+			return;
+		}
+	}
+
 	state->player_col = nc;
 	state->player_row = nr;
 	state->steps++;
-	state->move_anim_start = GetTickCount();
+	state->move_anim_start = now;
+	state->move_active = 1;
+	state->move_from_x = from_x;
+	state->move_from_y = from_y;
+	state->move_start = now;
+}
 
-	collect_coin_at(state, nc, nr);
+/* 推进移动动画与镜头缓动：到达后触发金币/终点效果；暂停期间不调用 */
+static void update_movement(GameState *state, unsigned long now)
+{
+	double px, py;
+	double dt, alpha;
+	double dx, dy, dist;
 
-	if (state->map.tiles[nr][nc] == TILE_END)
-		on_level_cleared(state);
+	if (state->move_active && state->move_start != 0 &&
+		now >= state->move_start &&
+		now - state->move_start >= (unsigned long)MOVE_ANIM_MS) {
+		state->move_active = 0;
+		state->move_start = 0;
+		finish_arrival_effects(state);
+		if (state->phase != PHASE_PLAYING) {
+			state->cam_x = state->player_col * CELL_SIZE + CELL_SIZE / 2.0;
+			state->cam_y = state->player_row * CELL_SIZE + CELL_SIZE / 2.0;
+			state->cam_tick = now;
+			return;
+		}
+	}
+
+	player_render_center(state, now, &px, &py);
+	if (state->cam_tick == 0) {
+		state->cam_x = px;
+		state->cam_y = py;
+		state->cam_tick = now;
+		return;
+	}
+
+	dt = (double)(now - state->cam_tick);
+	if (dt <= 0.0)
+		return;
+	if (dt > 100.0)
+		dt = 100.0;
+	state->cam_tick = now;
+
+	alpha = 1.0 - exp(-dt / CAM_FOLLOW_TAU_MS);
+	state->cam_x += (px - state->cam_x) * alpha;
+	state->cam_y += (py - state->cam_y) * alpha;
+
+	/* 连续快速移动时限制镜头最大滞后，避免主角偏离屏幕中心过远 */
+	dx = px - state->cam_x;
+	dy = py - state->cam_y;
+	dist = sqrt(dx * dx + dy * dy);
+	if (dist > CAM_MAX_LAG) {
+		state->cam_x = px - dx / dist * CAM_MAX_LAG;
+		state->cam_y = py - dy / dist * CAM_MAX_LAG;
+	}
 }
 
 static void try_pickup(GameState *state)
@@ -461,10 +545,18 @@ static void discard_slot_item(GameState *state, int slot)
 
 static void do_portal(GameState *state, int c, int r)
 {
+	unsigned long now = GetTickCount();
+
 	state->player_col = c;
 	state->player_row = r;
 	state->steps++;
-	state->move_anim_start = GetTickCount();
+	state->move_anim_start = now;
+	/* 传送门保持瞬时传送：清空滑动过渡并让镜头直接对准落点 */
+	state->move_active = 0;
+	state->move_start = 0;
+	state->cam_x = c * CELL_SIZE + CELL_SIZE / 2.0;
+	state->cam_y = r * CELL_SIZE + CELL_SIZE / 2.0;
+	state->cam_tick = now;
 
 	collect_coin_at(state, c, r);
 
@@ -623,8 +715,16 @@ static void confirm_pause_choice(GameState *state)
 {
 	switch (state->pause_choice) {
 	case PAUSE_RESUME:
-		if (state->fog_clear_phase != FOG_CLEAR_NONE)
-			state->fog_clear_phase_start += GetTickCount() - state->pause_tick;
+		{
+			unsigned long now = GetTickCount();
+			unsigned long paused = now - state->pause_tick;
+
+			if (state->fog_clear_phase != FOG_CLEAR_NONE)
+				state->fog_clear_phase_start += paused;
+			if (state->move_active && state->move_start != 0)
+				state->move_start += paused;
+			state->cam_tick = now;
+		}
 		state->phase = PHASE_PLAYING;
 		break;
 	case PAUSE_RESTART:
@@ -1048,9 +1148,14 @@ void input_handle(GameState *state)
 	ExMessage msg;
 	int foreground;
 
-	/* 推进清雾阶段；局内菜单暂停期间冻结计时 */
-	if (state->screen == SCREEN_GAME && state->phase != PHASE_PAUSED)
-		fog_clear_advance(state, GetTickCount());
+	/* 推进清雾阶段与移动动画；局内菜单暂停期间冻结计时 */
+	if (state->screen == SCREEN_GAME && state->phase != PHASE_PAUSED) {
+		unsigned long now = GetTickCount();
+
+		fog_clear_advance(state, now);
+		if (state->phase == PHASE_PLAYING)
+			update_movement(state, now);
+	}
 
 	/* 抽取消息，保证 EasyX 窗口的消息队列正常流转，同时处理鼠标交互 */
 	while (peekmessage(&msg, EX_MOUSE | EX_KEY)) {

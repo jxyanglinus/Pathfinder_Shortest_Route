@@ -674,9 +674,10 @@ static void draw_player(const GameState *state)
 {
 	const char *const *sprite;
 	int mirror = 0;
-	int x0 = state->player_col * CELL_SIZE + s_cam_x;
-	int y0 = state->player_row * CELL_SIZE + s_cam_y;
-	unsigned long now = GetTickCount();
+	unsigned long now = anim_time_now(state);
+	double pwx, pwy;
+	int pcx, pcy;
+	int x0, y0;
 	int anim = (state->phase == PHASE_PLAYING && !state->backpack_open && !state->portal_targeting);
 	double breath = 0.0;
 	int head_dy = 0;
@@ -686,6 +687,13 @@ static void draw_player(const GameState *state)
 	int shadow_w = 36;
 	int shadow_h = 9;
 	int y, x;
+
+	/* 普通移动时角色世界坐标随动画插值，镜头缓动跟随，角色在屏幕内平滑滑动 */
+	player_render_center(state, now, &pwx, &pwy);
+	pcx = (int)(pwx + s_cam_x + 0.5);
+	pcy = (int)(pwy + s_cam_y + 0.5);
+	x0 = pcx - CELL_SIZE / 2;
+	y0 = pcy - CELL_SIZE / 2;
 
 	if (anim) {
 		double phase = (double)(now % 2000) / 2000.0;
@@ -714,8 +722,8 @@ static void draw_player(const GameState *state)
 	}
 
 	setfillcolor(COL_GROUND_SHADOW);
-	solidellipse(WIN_W / 2 - shadow_w, WIN_H / 2 + 39 - shadow_h,
-		WIN_W / 2 + shadow_w, WIN_H / 2 + 39 + shadow_h);
+	solidellipse(pcx - shadow_w, pcy + 39 - shadow_h,
+		pcx + shadow_w, pcy + 39 + shadow_h);
 
 	if (state->facing == FACE_UP) {
 		sprite = SPRITE_BACK;
@@ -1435,13 +1443,14 @@ static void apply_fog_mask(const GameState *state)
 	HGDIOBJ old;
 	void *bits = NULL;
 	DWORD *pixels;
-	unsigned long now = (state->phase == PHASE_PAUSED)
-		? (unsigned long)state->pause_tick : GetTickCount();
+	unsigned long now = anim_time_now(state);
 	int fr = (int)GetRValue(COL_FOG);
 	int fg = (int)GetGValue(COL_FOG);
 	int fb = (int)GetBValue(COL_FOG);
 	DWORD fog = ((DWORD)fr << 16) | ((DWORD)fg << 8) | (DWORD)fb;
 	double clear_radius = -1.0;
+	double pwx, pwy;
+	int pcx, pcy;
 	int r, c, x, y;
 
 	/* 临时清雾：按当前阶段（扩散 / 全清保持 / 收缩）计算清雾圆半径 */
@@ -1480,7 +1489,11 @@ static void apply_fog_mask(const GameState *state)
 	GdiFlush();
 
 	memset(s_fog_vis, 0, sizeof(s_fog_vis));
-	fog_stamp_circle(WIN_W / 2, WIN_H / 2, (double)FOG_VIEW_RADIUS, FOG_EDGE_FEATHER);
+	/* 视野圆跟随玩家的插值屏幕位置，移动中不会与角色错位 */
+	player_render_center(state, now, &pwx, &pwy);
+	pcx = (int)(pwx + s_cam_x + 0.5);
+	pcy = (int)(pwy + s_cam_y + 0.5);
+	fog_stamp_circle(pcx, pcy, (double)FOG_VIEW_RADIUS, FOG_EDGE_FEATHER);
 	for (r = 0; r < state->map.rows; r++)
 		for (c = 0; c < state->map.cols; c++) {
 			if (state->map.tiles[r][c] == TILE_LAMP) {
@@ -1491,7 +1504,7 @@ static void apply_fog_mask(const GameState *state)
 			}
 		}
 	if (clear_radius > 0.0)
-		fog_stamp_circle(WIN_W / 2, WIN_H / 2, clear_radius, FOG_EDGE_FEATHER);
+		fog_stamp_circle(pcx, pcy, clear_radius, FOG_EDGE_FEATHER);
 
 	pixels = (DWORD *)bits;
 	for (y = 0; y < WIN_H; y++) {
