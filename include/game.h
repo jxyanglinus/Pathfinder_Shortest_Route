@@ -34,7 +34,7 @@
 /* 黑白同心圆过渡：圆心为屏幕中心（角色最中心），从中心扩散到覆盖窗口四角，收起时收缩回中心 */
 #define GRAY_RING_RADIUS 0.0
 #define GRAY_MAX_RADIUS  722.0
-#define GRAY_OPEN_MS     1000
+#define GRAY_OPEN_MS     750
 #define GRAY_CLOSE_MS    500
 
 /* 圆环背包展开与收回动画：整体从屏幕中心放大 / 缩回 */
