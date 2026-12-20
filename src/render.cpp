@@ -557,8 +557,8 @@ static int s_tiles_ready = 0;
 /* 确定性哈希：让每个格子的变体、苔藓与裂纹稳定分布，不随帧闪烁 */
 static unsigned int tile_hash(int c, int r, unsigned int salt)
 {
-	unsigned int h = (unsigned int)(c * 374761393) ^ (unsigned int)(r * 668265263) ^
-		(salt * 2246822519u);
+	unsigned int h = (unsigned int)c * 374761393u ^
+		(unsigned int)r * 668265263u ^ salt * 2246822519u;
 
 	h ^= h >> 13;
 	h *= 1274126177u;
