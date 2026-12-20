@@ -898,23 +898,29 @@ static void confirm_cleared_choice(GameState *state)
 	}
 }
 
+/* 从局内菜单恢复游玩：补偿暂停期间流逝的时间，使移动、镜头、清雾与动效从暂停时刻接续 */
+static void resume_play_from_pause(GameState *state)
+{
+	unsigned long now = GetTickCount();
+	unsigned long paused = now - state->pause_tick;
+
+	if (state->fog_clear_phase != FOG_CLEAR_NONE)
+		state->fog_clear_phase_start += paused;
+	if (state->move_active && state->move_start != 0)
+		state->move_start += paused;
+	if (state->move_anim_start != 0)
+		state->move_anim_start += paused;
+	if (state->magnet_fly_count > 0 && state->magnet_fly_start != 0)
+		state->magnet_fly_start += paused;
+	state->cam_tick = now;
+	state->phase = PHASE_PLAYING;
+}
+
 static void confirm_pause_choice(GameState *state)
 {
 	switch (state->pause_choice) {
 	case PAUSE_RESUME:
-		{
-			unsigned long now = GetTickCount();
-			unsigned long paused = now - state->pause_tick;
-
-			if (state->fog_clear_phase != FOG_CLEAR_NONE)
-				state->fog_clear_phase_start += paused;
-			if (state->move_active && state->move_start != 0)
-				state->move_start += paused;
-			if (state->magnet_fly_count > 0 && state->magnet_fly_start != 0)
-				state->magnet_fly_start += paused;
-			state->cam_tick = now;
-		}
-		state->phase = PHASE_PLAYING;
+		resume_play_from_pause(state);
 		break;
 	case PAUSE_RESTART:
 		game_reset(state);
@@ -1310,7 +1316,7 @@ static void handle_pause_keys(GameState *state, int foreground)
 	if (down && state->pause_choice < PAUSE_COUNT - 1)
 		state->pause_choice++;
 	if (esc) {
-		state->phase = PHASE_PLAYING;
+		resume_play_from_pause(state);
 		return;
 	}
 	if (enter)
