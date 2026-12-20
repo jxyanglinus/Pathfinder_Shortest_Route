@@ -2002,8 +2002,10 @@ static void draw_tooltip(const GameState *state)
 	}
 }
 
-/* 把以屏幕中心为圆心、当前半径内的画面转为黑白，圆周外围叠一圈黑边，黑边外保持彩色 */
-#define GRAY_EDGE_RING 6.0
+/* 把以屏幕中心为圆心、当前半径内的画面转为黑白，圆周外围叠一圈像素黑边，黑边外保持彩色；
+   灰度区与黑边均按 4×4 像素块采样，边缘呈像素阶梯 */
+#define GRAY_BLOCK TILE_PX
+#define GRAY_EDGE_RING (TILE_PX * 2)
 
 static void apply_gray_circle(double radius)
 {
@@ -2018,7 +2020,8 @@ static void apply_gray_circle(double radius)
 	int cy = WIN_H / 2;
 	int bound;
 	int min_x, max_x, min_y, max_y;
-	int x, y;
+	int bx0, bx1, by0, by1;
+	int bx, by, px, py, x, y;
 	double r2 = radius * radius;
 	double r_outer = radius + GRAY_EDGE_RING;
 	double r_outer2 = r_outer * r_outer;
@@ -2067,38 +2070,58 @@ static void apply_gray_circle(double radius)
 		min_y = 0;
 	if (max_y > WIN_H - 1)
 		max_y = WIN_H - 1;
+	bx0 = min_x / GRAY_BLOCK;
+	bx1 = max_x / GRAY_BLOCK;
+	by0 = min_y / GRAY_BLOCK;
+	by1 = max_y / GRAY_BLOCK;
+	if (bx1 >= WIN_W / GRAY_BLOCK)
+		bx1 = WIN_W / GRAY_BLOCK - 1;
+	if (by1 >= WIN_H / GRAY_BLOCK)
+		by1 = WIN_H / GRAY_BLOCK - 1;
 
 	pixels = (DWORD *)bits;
-	for (y = min_y; y <= max_y; y++) {
-		double dy = y - cy;
+	for (by = by0; by <= by1; by++) {
+		double dy = by * GRAY_BLOCK + GRAY_BLOCK * 0.5 - cy;
 		double dy2 = dy * dy;
-		DWORD *row = pixels + y * WIN_W;
 
-		for (x = min_x; x <= max_x; x++) {
-			double dx = x - cx;
+		for (bx = bx0; bx <= bx1; bx++) {
+			double dx = bx * GRAY_BLOCK + GRAY_BLOCK * 0.5 - cx;
 			double d2 = dx * dx + dy2;
-			DWORD p;
-			int r, g, b, gray;
 
 			if (d2 > r_outer2)
 				continue;
+			px = bx * GRAY_BLOCK;
+			py = by * GRAY_BLOCK;
 
-			p = row[x];
 			if (d2 > r2) {
-				row[x] = p & 0xFF000000;
-				continue;
-			}
+				/* 像素黑边：整块只保留 alpha，RGB 置 0 */
+				for (y = 0; y < GRAY_BLOCK; y++) {
+					DWORD *row = pixels + (py + y) * WIN_W + px;
 
-			b = (int)(p & 0xFF);
-			g = (int)((p >> 8) & 0xFF);
-			r = (int)((p >> 16) & 0xFF);
-			gray = (int)(r * 0.299 + g * 0.587 + b * 0.114 + 0.5);
-			if (gray < 0)
-				gray = 0;
-			if (gray > 255)
-				gray = 255;
-			row[x] = (p & 0xFF000000) |
-				((DWORD)gray << 16) | ((DWORD)gray << 8) | (DWORD)gray;
+					for (x = 0; x < GRAY_BLOCK; x++)
+						row[x] &= 0xFF000000;
+				}
+			} else {
+				/* 灰度区：整块逐像素转黑白 */
+				for (y = 0; y < GRAY_BLOCK; y++) {
+					DWORD *row = pixels + (py + y) * WIN_W + px;
+
+					for (x = 0; x < GRAY_BLOCK; x++) {
+						DWORD p = row[x];
+						int r = (int)((p >> 16) & 0xFF);
+						int g = (int)((p >> 8) & 0xFF);
+						int b = (int)(p & 0xFF);
+						int gray = (int)(r * 0.299 + g * 0.587 + b * 0.114 + 0.5);
+
+						if (gray < 0)
+							gray = 0;
+						if (gray > 255)
+							gray = 255;
+						row[x] = (p & 0xFF000000) |
+							((DWORD)gray << 16) | ((DWORD)gray << 8) | (DWORD)gray;
+					}
+				}
+			}
 		}
 	}
 	GdiFlush();
@@ -2155,22 +2178,24 @@ static void dim_screen(int left, int top, int right, int bottom)
 	DeleteDC(mem);
 }
 
-/* 迷雾地图：以玩家中心与地图上的雾灯亮区取并集，并叠加雾灯触发的临时清雾时间轴 */
+/* 迷雾地图：以玩家中心与地图上的雾灯亮区取并集，并叠加雾灯触发的临时清雾时间轴。
+   遮罩按 4×4 像素块采样并对柔边做有序抖动阶梯量化，与地图像素网格保持一致 */
 #define COL_FOG RGB(14, 20, 32)
 #define FOG_EDGE_FEATHER 60.0
+#define FOG_BLOCK TILE_PX
+#define FOG_BW (WIN_W / FOG_BLOCK)
+#define FOG_BH (WIN_H / FOG_BLOCK)
+#define FOG_LEVELS 2
 
-static unsigned char s_fog_vis[WIN_W * WIN_H];
+static unsigned char s_fog_vis[FOG_BW * FOG_BH];
 
-/* 固定半径的亮区预生成贴图，避免每帧重复计算距离与柔边曲线 */
-typedef struct {
-	int reach;
-	int size;
-	unsigned char *data;
-} FogStamp;
-
-static FogStamp s_fog_view_stamp;
-static FogStamp s_fog_lamp_stamp;
-static int s_fog_stamps_ready = 0;
+/* 4×4 Bayer 有序抖动矩阵，用于在像素块之间形成阶梯状的像素风柔边 */
+static const int s_fog_bayer[4][4] = {
+	{ 0, 8, 2, 10 },
+	{ 12, 4, 14, 6 },
+	{ 3, 11, 1, 9 },
+	{ 15, 7, 13, 5 }
+};
 
 /* 迷雾叠加层：常驻 DIB 与可见度到预乘 ARGB 的查找表 */
 static HDC s_fog_mem = NULL;
@@ -2178,37 +2203,38 @@ static HBITMAP s_fog_dib = NULL;
 static DWORD *s_fog_bits = NULL;
 static DWORD s_fog_table[256];
 
-/* 把一个圆形亮区按柔边系数并入可见度缓冲，同一像素取最大可见度 */
-static void fog_stamp_circle(int cx, int cy, double radius, double feather)
+/* 把一个圆形亮区按 4×4 像素块采样并入可见度缓冲，同一像素块取最大可见度；
+   以块中心距离计算柔边，使圆周在像素网格上呈阶梯状 */
+static void fog_add_circle_blocks(int cx, int cy, double radius, double feather)
 {
 	double outer = radius + feather;
 	double outer2 = outer * outer;
 	double radius2 = radius * radius;
-	int reach = (int)outer + 2;
-	int x0 = cx - reach;
-	int x1 = cx + reach;
-	int y0 = cy - reach;
-	int y1 = cy + reach;
-	int x, y;
+	int reach = (int)ceil(outer) + 1;
+	int bx0 = (cx - reach) / FOG_BLOCK;
+	int bx1 = (cx + reach) / FOG_BLOCK;
+	int by0 = (cy - reach) / FOG_BLOCK;
+	int by1 = (cy + reach) / FOG_BLOCK;
+	int bx, by;
 
-	if (x0 < 0)
-		x0 = 0;
-	if (y0 < 0)
-		y0 = 0;
-	if (x1 >= WIN_W)
-		x1 = WIN_W - 1;
-	if (y1 >= WIN_H)
-		y1 = WIN_H - 1;
-	if (x0 > x1 || y0 > y1)
+	if (bx0 < 0)
+		bx0 = 0;
+	if (by0 < 0)
+		by0 = 0;
+	if (bx1 >= FOG_BW)
+		bx1 = FOG_BW - 1;
+	if (by1 >= FOG_BH)
+		by1 = FOG_BH - 1;
+	if (bx0 > bx1 || by0 > by1)
 		return;
 
-	for (y = y0; y <= y1; y++) {
-		double dy = y - cy;
+	for (by = by0; by <= by1; by++) {
+		double dy = by * FOG_BLOCK + FOG_BLOCK * 0.5 - cy;
 		double dy2 = dy * dy;
-		unsigned char *row = s_fog_vis + y * WIN_W;
+		unsigned char *row = s_fog_vis + by * FOG_BW;
 
-		for (x = x0; x <= x1; x++) {
-			double dx = x - cx;
+		for (bx = bx0; bx <= bx1; bx++) {
+			double dx = bx * FOG_BLOCK + FOG_BLOCK * 0.5 - cx;
 			double d2 = dx * dx + dy2;
 			unsigned char v;
 
@@ -2222,85 +2248,24 @@ static void fog_stamp_circle(int cx, int cy, double radius, double feather)
 
 				v = (unsigned char)((1.0 - eased) * 255.0 + 0.5);
 			}
-			if (v > row[x])
-				row[x] = v;
+			if (v > row[bx])
+				row[bx] = v;
 		}
 	}
 }
 
-static void fog_build_stamp(FogStamp *st, double radius, double feather)
+/* 把可见度按阶梯量化并用 Bayer 抖动分散到像素块上，形成像素风柔边 */
+static int fog_quantize_block(int bx, int by, unsigned char vis)
 {
-	double outer = radius + feather;
-	double outer2 = outer * outer;
-	double radius2 = radius * radius;
-	int reach = (int)outer + 2;
-	int size = reach * 2 + 1;
-	int x, y;
+	double norm = (double)vis / 255.0;
+	double dither = ((double)s_fog_bayer[by & 3][bx & 3] + 0.5) / 16.0 - 0.5;
+	int level = (int)floor(norm * FOG_LEVELS + dither + 0.5);
 
-	st->reach = reach;
-	st->size = size;
-	st->data = (unsigned char *)malloc((size_t)size * (size_t)size);
-	if (st->data == NULL)
-		return;
-	memset(st->data, 0, (size_t)size * (size_t)size);
-
-	for (y = 0; y < size; y++) {
-		double dy = y - reach;
-		double dy2 = dy * dy;
-		unsigned char *row = st->data + y * size;
-
-		for (x = 0; x < size; x++) {
-			double dx = x - reach;
-			double d2 = dx * dx + dy2;
-			unsigned char v;
-
-			if (d2 >= outer2)
-				continue;
-			if (d2 <= radius2) {
-				v = 255;
-			} else {
-				double t = (sqrt(d2) - radius) / feather;
-				double eased = t * t * (3.0 - 2.0 * t);
-
-				v = (unsigned char)((1.0 - eased) * 255.0 + 0.5);
-			}
-			row[x] = v;
-		}
-	}
-}
-
-/* 把预生成亮区贴图按最大可见度并入缓冲 */
-static void fog_apply_stamp(const FogStamp *st, int cx, int cy)
-{
-	int x0, y0, sx0, sy0, sx1, sy1, sx, sy;
-
-	if (st->data == NULL || st->size <= 0)
-		return;
-
-	x0 = cx - st->reach;
-	y0 = cy - st->reach;
-	sx0 = x0 < 0 ? -x0 : 0;
-	sy0 = y0 < 0 ? -y0 : 0;
-	sx1 = st->size - 1;
-	sy1 = st->size - 1;
-	if (cx + st->reach >= WIN_W)
-		sx1 -= cx + st->reach - (WIN_W - 1);
-	if (cy + st->reach >= WIN_H)
-		sy1 -= cy + st->reach - (WIN_H - 1);
-	if (sx0 > sx1 || sy0 > sy1)
-		return;
-
-	for (sy = sy0; sy <= sy1; sy++) {
-		const unsigned char *srow = st->data + sy * st->size;
-		unsigned char *drow = s_fog_vis + (y0 + sy) * WIN_W + x0;
-
-		for (sx = sx0; sx <= sx1; sx++) {
-			unsigned char v = srow[sx];
-
-			if (v > drow[sx])
-				drow[sx] = v;
-		}
-	}
+	if (level < 0)
+		level = 0;
+	if (level > FOG_LEVELS)
+		level = FOG_LEVELS;
+	return level * 255 / FOG_LEVELS;
 }
 
 static int fog_overlay_ensure(HDC hdc)
@@ -2345,7 +2310,7 @@ static void apply_fog_mask(const GameState *state)
 	double clear_radius = -1.0;
 	double pwx, pwy;
 	int pcx, pcy;
-	int r, c, x, y;
+	int r, c, bx, by, x, y;
 
 	/* 临时清雾：按当前阶段（扩散 / 全清保持 / 收缩）计算清雾圆半径 */
 	if (state->fog_clear_phase != FOG_CLEAR_NONE)
@@ -2360,12 +2325,6 @@ static void apply_fog_mask(const GameState *state)
 		return;
 	if (!fog_overlay_ensure(hdc))
 		return;
-
-	if (!s_fog_stamps_ready) {
-		fog_build_stamp(&s_fog_view_stamp, (double)FOG_VIEW_RADIUS, FOG_EDGE_FEATHER);
-		fog_build_stamp(&s_fog_lamp_stamp, (double)FOG_LAMP_RADIUS, FOG_LAMP_FEATHER);
-		s_fog_stamps_ready = 1;
-	}
 
 	/* 可见度到预乘 ARGB 的查找表，叠加层用 AlphaBlend 一次贴回屏幕 */
 	for (x = 0; x < 256; x++) {
@@ -2383,26 +2342,34 @@ static void apply_fog_mask(const GameState *state)
 	player_render_center(state, now, &pwx, &pwy);
 	pcx = (int)(pwx + s_cam_x + 0.5);
 	pcy = (int)(pwy + s_cam_y + 0.5);
-	fog_apply_stamp(&s_fog_view_stamp, pcx, pcy);
+	fog_add_circle_blocks(pcx, pcy, (double)FOG_VIEW_RADIUS, FOG_EDGE_FEATHER);
 	for (r = 0; r < state->map.rows; r++)
 		for (c = 0; c < state->map.cols; c++) {
 			if (state->map.tiles[r][c] == TILE_LAMP) {
 				int cx = c * CELL_SIZE + CELL_SIZE / 2 + s_cam_x;
 				int cy = r * CELL_SIZE + CELL_SIZE / 2 + s_cam_y;
 
-				fog_apply_stamp(&s_fog_lamp_stamp, cx, cy);
+				fog_add_circle_blocks(cx, cy, (double)FOG_LAMP_RADIUS, FOG_LAMP_FEATHER);
 			}
 		}
 	if (clear_radius > 0.0)
-		fog_stamp_circle(pcx, pcy, clear_radius, FOG_EDGE_FEATHER);
+		fog_add_circle_blocks(pcx, pcy, clear_radius, FOG_EDGE_FEATHER);
 
-	for (y = 0; y < WIN_H; y++) {
-		DWORD *row = s_fog_bits + y * WIN_W;
-		const unsigned char *vrow = s_fog_vis + y * WIN_W;
+	/* 按 4×4 像素块填充叠加层，每块内颜色一致，形成像素块状迷雾边界 */
+	for (by = 0; by < FOG_BH; by++)
+		for (bx = 0; bx < FOG_BW; bx++) {
+			int qv = fog_quantize_block(bx, by, s_fog_vis[by * FOG_BW + bx]);
+			DWORD color = s_fog_table[qv];
+			int px = bx * FOG_BLOCK;
+			int py = by * FOG_BLOCK;
 
-		for (x = 0; x < WIN_W; x++)
-			row[x] = s_fog_table[vrow[x]];
-	}
+			for (y = 0; y < FOG_BLOCK; y++) {
+				DWORD *row = s_fog_bits + (py + y) * WIN_W + px;
+
+				for (x = 0; x < FOG_BLOCK; x++)
+					row[x] = color;
+			}
+		}
 	GdiFlush();
 
 	{
