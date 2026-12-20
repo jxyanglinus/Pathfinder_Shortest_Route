@@ -1,5 +1,6 @@
 #include <graphics.h>
 #include <windows.h>
+#include <mmsystem.h>
 #include <imm.h>
 
 #include "game.h"
@@ -50,14 +51,37 @@ int main(void)
 		state.fatal_from_select = 0;
 	}
 
+	/* 以 60 帧为固定节奏并提高系统定时器精度，避免 Sleep 量化造成卡顿 */
+	timeBeginPeriod(1);
 	BeginBatchDraw();
-	while (IsWindow(GetHWnd()) && !state.quit) {
-		input_handle(&state);
-		render_frame(&state);
-		FlushBatchDraw();
-		Sleep(10);
+	{
+		LARGE_INTEGER freq, next, now;
+
+		QueryPerformanceFrequency(&freq);
+		QueryPerformanceCounter(&next);
+		while (IsWindow(GetHWnd()) && !state.quit) {
+			input_handle(&state);
+			render_frame(&state);
+			FlushBatchDraw();
+
+			next.QuadPart += freq.QuadPart / 60;
+			QueryPerformanceCounter(&now);
+			if (now.QuadPart < next.QuadPart) {
+				double remain_ms = (double)(next.QuadPart - now.QuadPart) * 1000.0 /
+					(double)freq.QuadPart;
+
+				if (remain_ms >= 1.0)
+					Sleep((DWORD)remain_ms);
+				/* 补齐最后不足 1ms 的等待，保持帧间隔稳定 */
+				while (QueryPerformanceCounter(&now), now.QuadPart < next.QuadPart) {
+				}
+			} else {
+				next.QuadPart = now.QuadPart;
+			}
+		}
 	}
 	EndBatchDraw();
+	timeEndPeriod(1);
 	closegraph();
 	return 0;
 }

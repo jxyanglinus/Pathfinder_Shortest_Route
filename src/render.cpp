@@ -1426,6 +1426,23 @@ static void dim_screen(int left, int top, int right, int bottom)
 
 static unsigned char s_fog_vis[WIN_W * WIN_H];
 
+/* 固定半径的亮区预生成贴图，避免每帧重复计算距离与柔边曲线 */
+typedef struct {
+	int reach;
+	int size;
+	unsigned char *data;
+} FogStamp;
+
+static FogStamp s_fog_view_stamp;
+static FogStamp s_fog_lamp_stamp;
+static int s_fog_stamps_ready = 0;
+
+/* 迷雾叠加层：常驻 DIB 与可见度到预乘 ARGB 的查找表 */
+static HDC s_fog_mem = NULL;
+static HBITMAP s_fog_dib = NULL;
+static DWORD *s_fog_bits = NULL;
+static DWORD s_fog_table[256];
+
 /* 把一个圆形亮区按柔边系数并入可见度缓冲，同一像素取最大可见度 */
 static void fog_stamp_circle(int cx, int cy, double radius, double feather)
 {
@@ -1476,20 +1493,120 @@ static void fog_stamp_circle(int cx, int cy, double radius, double feather)
 	}
 }
 
+static void fog_build_stamp(FogStamp *st, double radius, double feather)
+{
+	double outer = radius + feather;
+	double outer2 = outer * outer;
+	double radius2 = radius * radius;
+	int reach = (int)outer + 2;
+	int size = reach * 2 + 1;
+	int x, y;
+
+	st->reach = reach;
+	st->size = size;
+	st->data = (unsigned char *)malloc((size_t)size * (size_t)size);
+	if (st->data == NULL)
+		return;
+	memset(st->data, 0, (size_t)size * (size_t)size);
+
+	for (y = 0; y < size; y++) {
+		double dy = y - reach;
+		double dy2 = dy * dy;
+		unsigned char *row = st->data + y * size;
+
+		for (x = 0; x < size; x++) {
+			double dx = x - reach;
+			double d2 = dx * dx + dy2;
+			unsigned char v;
+
+			if (d2 >= outer2)
+				continue;
+			if (d2 <= radius2) {
+				v = 255;
+			} else {
+				double t = (sqrt(d2) - radius) / feather;
+				double eased = t * t * (3.0 - 2.0 * t);
+
+				v = (unsigned char)((1.0 - eased) * 255.0 + 0.5);
+			}
+			row[x] = v;
+		}
+	}
+}
+
+/* 把预生成亮区贴图按最大可见度并入缓冲 */
+static void fog_apply_stamp(const FogStamp *st, int cx, int cy)
+{
+	int x0, y0, sx0, sy0, sx1, sy1, sx, sy;
+
+	if (st->data == NULL || st->size <= 0)
+		return;
+
+	x0 = cx - st->reach;
+	y0 = cy - st->reach;
+	sx0 = x0 < 0 ? -x0 : 0;
+	sy0 = y0 < 0 ? -y0 : 0;
+	sx1 = st->size - 1;
+	sy1 = st->size - 1;
+	if (cx + st->reach >= WIN_W)
+		sx1 -= cx + st->reach - (WIN_W - 1);
+	if (cy + st->reach >= WIN_H)
+		sy1 -= cy + st->reach - (WIN_H - 1);
+	if (sx0 > sx1 || sy0 > sy1)
+		return;
+
+	for (sy = sy0; sy <= sy1; sy++) {
+		const unsigned char *srow = st->data + sy * st->size;
+		unsigned char *drow = s_fog_vis + (y0 + sy) * WIN_W + x0;
+
+		for (sx = sx0; sx <= sx1; sx++) {
+			unsigned char v = srow[sx];
+
+			if (v > drow[sx])
+				drow[sx] = v;
+		}
+	}
+}
+
+static int fog_overlay_ensure(HDC hdc)
+{
+	BITMAPINFO bmi;
+
+	if (s_fog_bits != NULL)
+		return 1;
+
+	ZeroMemory(&bmi, sizeof(bmi));
+	bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+	bmi.bmiHeader.biWidth = WIN_W;
+	bmi.bmiHeader.biHeight = -WIN_H;
+	bmi.bmiHeader.biPlanes = 1;
+	bmi.bmiHeader.biBitCount = 32;
+	bmi.bmiHeader.biCompression = BI_RGB;
+
+	s_fog_mem = CreateCompatibleDC(hdc);
+	if (s_fog_mem == NULL)
+		return 0;
+	s_fog_dib = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, (void **)&s_fog_bits, NULL, 0);
+	if (s_fog_dib == NULL || s_fog_bits == NULL) {
+		if (s_fog_dib != NULL)
+			DeleteObject(s_fog_dib);
+		DeleteDC(s_fog_mem);
+		s_fog_mem = NULL;
+		s_fog_dib = NULL;
+		s_fog_bits = NULL;
+		return 0;
+	}
+	SelectObject(s_fog_mem, s_fog_dib);
+	return 1;
+}
+
 static void apply_fog_mask(const GameState *state)
 {
 	HDC hdc;
-	HDC mem;
-	BITMAPINFO bmi;
-	HBITMAP dib;
-	HGDIOBJ old;
-	void *bits = NULL;
-	DWORD *pixels;
 	unsigned long now = anim_time_now(state);
 	int fr = (int)GetRValue(COL_FOG);
 	int fg = (int)GetGValue(COL_FOG);
 	int fb = (int)GetBValue(COL_FOG);
-	DWORD fog = ((DWORD)fr << 16) | ((DWORD)fg << 8) | (DWORD)fb;
 	double clear_radius = -1.0;
 	double pwx, pwy;
 	int pcx, pcy;
@@ -1506,83 +1623,62 @@ static void apply_fog_mask(const GameState *state)
 	hdc = GetImageHDC(NULL);
 	if (hdc == NULL)
 		return;
-
-	ZeroMemory(&bmi, sizeof(bmi));
-	bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
-	bmi.bmiHeader.biWidth = WIN_W;
-	bmi.bmiHeader.biHeight = -WIN_H;
-	bmi.bmiHeader.biPlanes = 1;
-	bmi.bmiHeader.biBitCount = 32;
-	bmi.bmiHeader.biCompression = BI_RGB;
-
-	mem = CreateCompatibleDC(hdc);
-	if (mem == NULL)
+	if (!fog_overlay_ensure(hdc))
 		return;
-	dib = CreateDIBSection(hdc, &bmi, DIB_RGB_COLORS, &bits, NULL, 0);
-	if (dib == NULL || bits == NULL) {
-		if (dib != NULL)
-			DeleteObject(dib);
-		DeleteDC(mem);
-		return;
+
+	if (!s_fog_stamps_ready) {
+		fog_build_stamp(&s_fog_view_stamp, (double)FOG_VIEW_RADIUS, FOG_EDGE_FEATHER);
+		fog_build_stamp(&s_fog_lamp_stamp, (double)FOG_LAMP_RADIUS, FOG_LAMP_FEATHER);
+		s_fog_stamps_ready = 1;
 	}
 
-	old = SelectObject(mem, dib);
-	BitBlt(mem, 0, 0, WIN_W, WIN_H, hdc, 0, 0, SRCCOPY);
-	GdiFlush();
+	/* 可见度到预乘 ARGB 的查找表，叠加层用 AlphaBlend 一次贴回屏幕 */
+	for (x = 0; x < 256; x++) {
+		int a = 255 - x;
+		int pr = (fr * a + 127) / 255;
+		int pg = (fg * a + 127) / 255;
+		int pb = (fb * a + 127) / 255;
+
+		s_fog_table[x] = ((DWORD)a << 24) | ((DWORD)pr << 16) |
+			((DWORD)pg << 8) | (DWORD)pb;
+	}
 
 	memset(s_fog_vis, 0, sizeof(s_fog_vis));
 	/* 视野圆跟随玩家的插值屏幕位置，移动中不会与角色错位 */
 	player_render_center(state, now, &pwx, &pwy);
 	pcx = (int)(pwx + s_cam_x + 0.5);
 	pcy = (int)(pwy + s_cam_y + 0.5);
-	fog_stamp_circle(pcx, pcy, (double)FOG_VIEW_RADIUS, FOG_EDGE_FEATHER);
+	fog_apply_stamp(&s_fog_view_stamp, pcx, pcy);
 	for (r = 0; r < state->map.rows; r++)
 		for (c = 0; c < state->map.cols; c++) {
 			if (state->map.tiles[r][c] == TILE_LAMP) {
 				int cx = c * CELL_SIZE + CELL_SIZE / 2 + s_cam_x;
 				int cy = r * CELL_SIZE + CELL_SIZE / 2 + s_cam_y;
 
-				fog_stamp_circle(cx, cy, (double)FOG_LAMP_RADIUS, FOG_LAMP_FEATHER);
+				fog_apply_stamp(&s_fog_lamp_stamp, cx, cy);
 			}
 		}
 	if (clear_radius > 0.0)
 		fog_stamp_circle(pcx, pcy, clear_radius, FOG_EDGE_FEATHER);
 
-	pixels = (DWORD *)bits;
 	for (y = 0; y < WIN_H; y++) {
-		DWORD *row = pixels + y * WIN_W;
+		DWORD *row = s_fog_bits + y * WIN_W;
 		const unsigned char *vrow = s_fog_vis + y * WIN_W;
 
-		for (x = 0; x < WIN_W; x++) {
-			unsigned char v = vrow[x];
-			DWORD p;
-			int rr, gg, bb, alpha;
-
-			if (v == 255)
-				continue;
-			if (v == 0) {
-				row[x] = 0xFF000000 | fog;
-				continue;
-			}
-
-			alpha = 255 - (int)v;
-			p = row[x];
-			bb = (int)(p & 0xFF);
-			gg = (int)((p >> 8) & 0xFF);
-			rr = (int)((p >> 16) & 0xFF);
-			rr = (rr * (255 - alpha) + fr * alpha + 127) / 255;
-			gg = (gg * (255 - alpha) + fg * alpha + 127) / 255;
-			bb = (bb * (255 - alpha) + fb * alpha + 127) / 255;
-			row[x] = (p & 0xFF000000) | ((DWORD)rr << 16) |
-				((DWORD)gg << 8) | (DWORD)bb;
-		}
+		for (x = 0; x < WIN_W; x++)
+			row[x] = s_fog_table[vrow[x]];
 	}
 	GdiFlush();
-	BitBlt(hdc, 0, 0, WIN_W, WIN_H, mem, 0, 0, SRCCOPY);
 
-	SelectObject(mem, old);
-	DeleteObject(dib);
-	DeleteDC(mem);
+	{
+		BLENDFUNCTION bf;
+
+		bf.BlendOp = AC_SRC_OVER;
+		bf.BlendFlags = 0;
+		bf.SourceConstantAlpha = 255;
+		bf.AlphaFormat = AC_SRC_ALPHA;
+		AlphaBlend(hdc, 0, 0, WIN_W, WIN_H, s_fog_mem, 0, 0, WIN_W, WIN_H, bf);
+	}
 }
 
 static void draw_button(int x, int y, int w, int h, const char *label, int selected, int enabled)
