@@ -45,6 +45,8 @@
 #define COIN_PI 3.14159265358979323846
 #define COIN_SWING_AMP (COIN_PI / 3.0)
 #define PORTAL_ICON_SPIN_MS 4800
+#define MAGNET_FLOAT_MS 2200
+#define MAGNET_FLOAT_AMP 6.0
 #define COL_TEXT        RGB(214, 220, 232)
 #define COL_TEXT_DIM    RGB(130, 138, 156)
 #define COL_ACCENT      RGB(96, 206, 255)
@@ -1104,14 +1106,34 @@ static void draw_map(const GameState *state)
 			if (tile == TILE_PORTAL || tile == TILE_MAGNET || tile == TILE_LAMP) {
 				int cx = c * CELL_SIZE + CELL_SIZE / 2 + s_cam_x;
 				int cy = r * CELL_SIZE + CELL_SIZE / 2 + s_cam_y;
+				int item = tile_to_item(tile);
+				int draw_cy = cy;
+				int sh_rx = 26;
+				int sh_ry = 8;
 				/* 多个传送门按行列错开相位，避免所有光点同步转动 */
 				unsigned long pnow = now +
 					(unsigned long)((r * 5 + c * 11) % 16) *
 					(PORTAL_ICON_SPIN_MS / 16);
 
+				if (item == ITEM_MAGNET) {
+					/* 磁铁缓慢上下浮动，影子随高度同步收缩 */
+					unsigned long mnow = now +
+						(unsigned long)((r * 5 + c * 11) % 16) *
+						(MAGNET_FLOAT_MS / 16);
+					double t = (double)(mnow % (unsigned long)MAGNET_FLOAT_MS) /
+						(double)MAGNET_FLOAT_MS;
+					double wave = 0.5 + 0.5 * sin(t * 2.0 * COIN_PI);
+					double lift = 1.0 - wave;
+
+					draw_cy = cy - (int)(lift * MAGNET_FLOAT_AMP + 0.5);
+					sh_rx = 26 - (int)(lift * 5.0 + 0.5);
+					sh_ry = 8 - (int)(lift * 2.0 + 0.5);
+				}
+
 				setfillcolor(COL_GROUND_SHADOW);
-				solidellipse(cx - 26, cy + 22, cx + 26, cy + 38);
-				draw_item_icon(cx, cy, tile_to_item(tile), 30, pnow);
+				solidellipse(cx - sh_rx, cy + 30 - sh_ry,
+					cx + sh_rx, cy + 30 + sh_ry);
+				draw_item_icon(cx, draw_cy, item, 30, pnow);
 			}
 		}
 
