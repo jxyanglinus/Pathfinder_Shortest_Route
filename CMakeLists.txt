@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.26)
-project(PathfinderShortestRoute CXX)
+project(PathfinderShortestRoute CXX RC)
 
 set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -7,16 +7,20 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 # 源码保持 UTF-8，执行字符集转为 GBK，配合 ANSI 版 EasyX 正确显示中文
 add_compile_options(-fexec-charset=GBK)
 
+# Dev-C++ 自带的 windres 在默认预处理路径含空格时会调用失败，改为使用 PATH 中的 gcc
+set(CMAKE_RC_FLAGS "${CMAKE_RC_FLAGS} --preprocessor=\"gcc -E -x c\"")
+
 set(PROJECT_SRC
 	src/main.cpp
 	src/map.cpp
 	src/render.cpp
 	src/input.cpp
+	resources/app.rc
 )
 
 add_executable(Pathfinder ${PROJECT_SRC})
 
-target_include_directories(Pathfinder PRIVATE include)
+target_include_directories(Pathfinder PRIVATE include resources)
 
 # EasyX 与它依赖的 Windows 系统库，GCC 不识别 EasyX 头文件里的自动链接指令，必须显式给出
 target_link_libraries(Pathfinder PRIVATE

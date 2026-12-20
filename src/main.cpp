@@ -7,6 +7,7 @@
 #include "map.h"
 #include "render.h"
 #include "input.h"
+#include "resource.h"
 
 /* 按物理像素渲染，避免系统 DPI 缩放把画面拉伸导致文字与线条发虚。
    该函数在旧版 MinGW 的导入库里缺失，因此运行时动态获取。 */
@@ -34,6 +35,20 @@ int main(void)
 	ImmDisableIME(0);
 	initgraph(WIN_W, WIN_H);
 	SetWindowTextA(GetHWnd(), "探路者：最短路径");
+	{
+		HINSTANCE instance = GetModuleHandleA(NULL);
+		HICON big_icon = (HICON)LoadImageA(instance, MAKEINTRESOURCEA(IDI_APP_ICON),
+			IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON),
+			LR_DEFAULTCOLOR);
+		HICON small_icon = (HICON)LoadImageA(instance, MAKEINTRESOURCEA(IDI_APP_ICON),
+			IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
+			LR_DEFAULTCOLOR);
+
+		if (big_icon != NULL)
+			SendMessageA(GetHWnd(), WM_SETICON, ICON_BIG, (LPARAM)big_icon);
+		if (small_icon != NULL)
+			SendMessageA(GetHWnd(), WM_SETICON, ICON_SMALL, (LPARAM)small_icon);
+	}
 	/* 双保险：解除已附着到窗口的输入法上下文 */
 	ImmAssociateContext(GetHWnd(), NULL);
 
