@@ -225,6 +225,8 @@ typedef struct {
 	int select_scroll_grab;
 	int pause_choice;
 	unsigned long pause_tick;
+	unsigned long visual_clock;
+	unsigned long visual_tick;
 	int play_menu_hover;
 	MapData map;
 	MapStatus map_status;
@@ -350,6 +352,12 @@ static double fog_clear_radius_at(const GameState *state, unsigned long now)
 static unsigned long anim_time_now(const GameState *state)
 {
 	return (state->phase == PHASE_PAUSED) ? state->pause_tick : GetTickCount();
+}
+
+/* 待机与环境动效使用的视觉时钟：仅在局内菜单暂停时冻结，恢复后从冻结相位继续 */
+static unsigned long visual_time_now(const GameState *state)
+{
+	return state->visual_clock;
 }
 
 /* 玩家当前渲染位置的世界像素中心：普通移动按缓出曲线从起点滑向目标格 */

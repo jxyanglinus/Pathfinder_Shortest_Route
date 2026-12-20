@@ -1062,8 +1062,8 @@ static void draw_drifting_spores(const GameState *state, unsigned long now)
 
 static void draw_map(const GameState *state)
 {
-	/* 局内菜单暂停时冻结金币摆动、苔藓微光与孢子漂浮 */
-	unsigned long now = anim_time_now(state);
+	/* 局内菜单暂停时冻结金币摆动、苔藓微光与孢子漂浮；使用视觉时钟保证恢复后相位连续 */
+	unsigned long now = visual_time_now(state);
 	double t = (double)(now % (unsigned long)COIN_SWING_PERIOD_MS) /
 		COIN_SWING_PERIOD_MS;
 	int r, c;
@@ -1439,6 +1439,7 @@ static void draw_player(const GameState *state)
 	const char *const *sprite;
 	int mirror = 0;
 	unsigned long now = anim_time_now(state);
+	unsigned long vnow = visual_time_now(state);
 	double pwx, pwy;
 	int pcx, pcy, base_pcy;
 	int x0, y0;
@@ -1466,8 +1467,8 @@ static void draw_player(const GameState *state)
 	y0 = pcy - CELL_SIZE / 2;
 
 	if (anim) {
-		double phase = (double)(now % 2000) / 2000.0;
-		unsigned long ear_phase = (now + 900) % 2800;
+		double phase = (double)(vnow % 2000) / 2000.0;
+		unsigned long ear_phase = (vnow + 900) % 2800;
 		unsigned long move_elapsed;
 
 		breath = sin(2.0 * COIN_PI * phase);
@@ -1479,7 +1480,7 @@ static void draw_player(const GameState *state)
 			ear_dx = 1;
 		if (breath > 0.25)
 			tail_dx = 1;
-		if (((now + 1700) % 4200) < 120)
+		if (((vnow + 1700) % 4200) < 120)
 			blinking = 1;
 
 		if (state->move_anim_start != 0) {
@@ -1802,7 +1803,7 @@ static void draw_backpack_ring(const GameState *state)
 {
 	const char *tip = "左键使用 · 右键丢弃 · 松开 Tab 关闭";
 	double p = ring_anim_progress(state);
-	unsigned long now = anim_time_now(state);
+	unsigned long now = visual_time_now(state);
 	int pcx = WIN_W / 2;
 	int pcy = WIN_H / 2;
 	int ring_r;

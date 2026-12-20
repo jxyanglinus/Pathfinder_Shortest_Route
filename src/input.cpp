@@ -1347,15 +1347,28 @@ static void handle_cleared_keys(GameState *state, int foreground)
 		confirm_cleared_choice(state);
 }
 
+/* 推进待机与环境动效的视觉时钟：局内菜单暂停期间不累加，恢复后从冻结相位继续 */
+static void update_visual_clock(GameState *state, unsigned long now)
+{
+	if (state->visual_tick == 0) {
+		state->visual_tick = now;
+		return;
+	}
+	if (state->phase != PHASE_PAUSED)
+		state->visual_clock += now - state->visual_tick;
+	state->visual_tick = now;
+}
+
 void input_handle(GameState *state)
 {
 	ExMessage msg;
 	int foreground;
+	unsigned long now = GetTickCount();
+
+	update_visual_clock(state, now);
 
 	/* 推进清雾阶段与移动动画；局内菜单暂停期间冻结计时 */
 	if (state->screen == SCREEN_GAME && state->phase != PHASE_PAUSED) {
-		unsigned long now = GetTickCount();
-
 		fog_clear_advance(state, now);
 		ring_anim_advance(state);
 		if (state->phase == PHASE_PLAYING) {
