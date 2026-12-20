@@ -47,6 +47,7 @@
 #define PORTAL_ICON_SPIN_MS 4800
 #define MAGNET_FLOAT_MS 2200
 #define MAGNET_FLOAT_AMP 6.0
+#define LAMP_FLAME_MS 1600
 #define COL_TEXT        RGB(214, 220, 232)
 #define COL_TEXT_DIM    RGB(130, 138, 156)
 #define COL_ACCENT      RGB(96, 206, 255)
@@ -63,6 +64,8 @@
 #define COL_ITEM_LAMP_DARK    RGB(84, 56, 22)
 #define COL_ITEM_LAMP_MID     RGB(190, 128, 44)
 #define COL_ITEM_LAMP_HI      RGB(255, 248, 206)
+#define COL_ITEM_LAMP_FLAME   RGB(255, 142, 42)
+#define COL_ITEM_LAMP_FLAME_CORE RGB(255, 244, 176)
 #define COL_GROUND_SHADOW     RGB(40, 43, 37)
 
 #define RING_RADIUS    92
@@ -149,8 +152,8 @@ static void draw_coin(int cx, int cy, int radius)
 	outtextxy(cx - textwidth("$") / 2, cy - textheight("$") / 2, "$");
 }
 
-/* 道具图标：传送门为多层旋涡圆环，吸铁石为带描边与高光的 U 形磁铁，地图与背包槽位共用；
-   now 为动画时间（暂停时由调用方传入冻结时间戳），用于传送门的公转、呼吸与旋涡高光弧 */
+/* 道具图标：传送门为多层旋涡圆环，吸铁石为带描边与高光的 U 形磁铁，雾灯为玻璃罩油灯，地图与背包槽位共用；
+   now 为动画时间（暂停时由调用方传入冻结时间戳），用于传送门的公转、呼吸与旋涡高光弧及雾灯火焰摇曳 */
 static void draw_item_icon(int cx, int cy, int item, int r, unsigned long now)
 {
 	if (item == ITEM_PORTAL) {
@@ -263,39 +266,99 @@ static void draw_item_icon(int cx, int cy, int item, int r, unsigned long now)
 		line(cx + hx - t / 5, top + t / 8, cx + hx - t / 5, top + t / 3);
 	} else if (item == ITEM_LAMP) {
 		int ow = (r >= 20) ? 3 : 1;
-		int body_w = r * 7 / 10;
-		int body_h = r * 8 / 10;
-		int top = cy - body_h / 2;
-		int bot = cy + body_h / 2;
+		double t = (double)(now % (unsigned long)LAMP_FLAME_MS) /
+			(double)LAMP_FLAME_MS;
+		double sway = sin(t * 2.0 * COIN_PI) * 0.6 +
+			sin(t * 4.0 * COIN_PI + 0.8) * 0.25;
+		double stretch = 0.88 +
+			0.12 * (0.5 + 0.5 * sin(t * 4.0 * COIN_PI + 0.5));
+		double glow = 0.5 + 0.5 * sin(t * 2.0 * COIN_PI + 0.9);
+		int flame_cx, flame_base, flame_w, flame_h;
+		int tip_dx;
 
-		/* 暖色光晕 */
-		setfillcolor(COL_ITEM_LAMP_MID);
+		/* 暖色光晕，随火焰轻微明暗 */
+		setfillcolor(mix_color(COL_ITEM_LAMP_MID, COL_ITEM_LAMP,
+			0.20 + 0.20 * glow));
 		solidcircle(cx, cy, r);
 
-		/* 提手 */
-		setlinestyle(PS_SOLID, ow + 1);
+		/* 金属底座与油壶 */
+		setlinestyle(PS_SOLID, ow);
 		setlinecolor(COL_ITEM_LAMP_DARK);
-		arc(cx - r / 3, top - r * 2 / 3, cx + r / 3, top + r / 6,
-			COIN_PI, COIN_PI * 2.0);
-
-		/* 灯帽与底座 */
 		setfillcolor(COL_ITEM_LAMP_DARK);
-		solidrectangle(cx - body_w / 2 - ow, top - ow,
-			cx + body_w / 2 + ow, top + ow + 1);
-		solidrectangle(cx - body_w / 2 - ow, bot - ow - 1,
-			cx + body_w / 2 + ow, bot + ow);
+		solidroundrect(cx - r * 2 / 5, cy + r * 2 / 3,
+			cx + r * 2 / 5, cy + r * 5 / 6, r / 5, r / 5);
+		setfillcolor(COL_ITEM_LAMP_MID);
+		solidrectangle(cx - r / 4, cy + r * 3 / 4,
+			cx + r / 4, cy + r * 5 / 6 - ow);
 
-		/* 灯身外框、暖黄玻璃与灯芯 */
-		setlinestyle(PS_SOLID, ow + 1);
-		setlinecolor(COL_ITEM_LAMP_DARK);
-		setfillcolor(COL_ITEM_LAMP);
-		solidroundrect(cx - body_w / 2, top, cx + body_w / 2, bot,
-			body_w / 3, body_w / 3);
-
+		setfillcolor(COL_ITEM_LAMP_DARK);
+		solidellipse(cx - r * 2 / 5, cy + r / 3,
+			cx + r * 2 / 5, cy + r * 3 / 4);
+		setfillcolor(COL_ITEM_LAMP_MID);
+		solidellipse(cx - r * 3 / 10, cy + r * 2 / 5,
+			cx + r * 3 / 10, cy + r * 7 / 10);
 		setfillcolor(COL_ITEM_LAMP_HI);
-		solidcircle(cx, cy, r / 4);
-		setfillcolor(RGB(255, 255, 240));
-		solidcircle(cx, cy, r / 8);
+		solidellipse(cx - r / 5, cy + r / 2,
+			cx - r / 12, cy + r * 3 / 5);
+
+		/* 灯颈/燃烧器 */
+		setfillcolor(COL_ITEM_LAMP_DARK);
+		solidrectangle(cx - r / 6, cy + r / 5,
+			cx + r / 6, cy + r / 2);
+		setfillcolor(COL_ITEM_LAMP_MID);
+		solidrectangle(cx - r / 8, cy + r / 4,
+			cx + r / 8, cy + r / 3);
+
+		/* 玻璃灯罩：深色外框与暖色内腔 */
+		setfillcolor(COL_ITEM_LAMP_DARK);
+		solidroundrect(cx - r * 3 / 10, cy - r * 2 / 3,
+			cx + r * 3 / 10, cy + r / 4, r / 3, r / 3);
+		setfillcolor(mix_color(COL_ITEM_LAMP_MID, COL_ITEM_LAMP, 0.35));
+		setlinecolor(mix_color(COL_ITEM_LAMP_MID, COL_ITEM_LAMP, 0.35));
+		solidroundrect(cx - r / 5, cy - r * 3 / 5,
+			cx + r / 5, cy + r / 6, r / 4, r / 4);
+
+		/* 灯芯与双层火焰 */
+		setlinestyle(PS_SOLID, (r >= 20) ? 2 : 1);
+		setlinecolor(COL_ITEM_LAMP_DARK);
+		line(cx, cy + r / 4, cx, cy + r / 7);
+
+		flame_cx = cx + (int)(sway * r * 0.08 + (sway >= 0 ? 0.5 : -0.5));
+		flame_base = cy + r / 7;
+		flame_w = (int)(r * 0.11 + 0.5);
+		if (flame_w < 1)
+			flame_w = 1;
+		flame_h = (int)(r * 0.42 * stretch + 0.5);
+		if (flame_h < 2)
+			flame_h = 2;
+		tip_dx = (int)(sway * r * 0.04);
+
+		setfillcolor(COL_ITEM_LAMP_FLAME);
+		solidellipse(flame_cx - flame_w, flame_base - flame_h,
+			flame_cx + flame_w, flame_base);
+		solidellipse(flame_cx + tip_dx - flame_w * 2 / 3,
+			flame_base - flame_h - flame_h / 3,
+			flame_cx + tip_dx + flame_w * 2 / 3,
+			flame_base - flame_h / 2);
+		setfillcolor(COL_ITEM_LAMP_FLAME_CORE);
+		solidellipse(flame_cx - flame_w * 3 / 5, flame_base - flame_h * 2 / 3,
+			flame_cx + flame_w * 3 / 5, flame_base);
+
+		/* 玻璃高光 */
+		setlinestyle(PS_SOLID, (r >= 20) ? 2 : 1);
+		setlinecolor(COL_ITEM_LAMP_HI);
+		line(cx - r / 7, cy - r / 2, cx - r / 7, cy - r / 12);
+
+		/* 顶部灯帽与旋钮 */
+		setfillcolor(COL_ITEM_LAMP_DARK);
+		setlinecolor(COL_ITEM_LAMP_DARK);
+		solidroundrect(cx - r / 5, cy - r * 3 / 4,
+			cx + r / 5, cy - r * 3 / 5, r / 6, r / 6);
+		setfillcolor(COL_ITEM_LAMP_MID);
+		solidrectangle(cx - r / 6, cy - r * 7 / 10,
+			cx + r / 6, cy - r * 3 / 5 - ow);
+		setfillcolor(COL_ITEM_LAMP_DARK);
+		solidcircle(cx, cy - r * 4 / 5, (r / 10 > 1) ? r / 10 : 1);
 	}
 }
 
@@ -1114,6 +1177,14 @@ static void draw_map(const GameState *state)
 				unsigned long pnow = now +
 					(unsigned long)((r * 5 + c * 11) % 16) *
 					(PORTAL_ICON_SPIN_MS / 16);
+				unsigned long inow = pnow;
+
+				if (item == ITEM_LAMP) {
+					/* 多个雾灯按行列错开火焰相位 */
+					inow = now +
+						(unsigned long)((r * 5 + c * 11) % 16) *
+						(LAMP_FLAME_MS / 16);
+				}
 
 				if (item == ITEM_MAGNET) {
 					/* 磁铁缓慢上下浮动，影子随高度同步收缩 */
@@ -1133,7 +1204,7 @@ static void draw_map(const GameState *state)
 				setfillcolor(COL_GROUND_SHADOW);
 				solidellipse(cx - sh_rx, cy + 30 - sh_ry,
 					cx + sh_rx, cy + 30 + sh_ry);
-				draw_item_icon(cx, draw_cy, item, 30, pnow);
+				draw_item_icon(cx, draw_cy, item, 30, inow);
 			}
 		}
 
@@ -1845,9 +1916,13 @@ static void draw_backpack_ring(const GameState *state)
 
 		if (state->backpack[i] != ITEM_NONE) {
 			int ir = (int)(14.0 * p + 0.5);
+			unsigned long item_now = now;
 
+			if (state->backpack[i] == ITEM_LAMP)
+				item_now += (unsigned long)((i * 5) % 16) *
+					(LAMP_FLAME_MS / 16);
 			if (ir >= 2)
-				draw_item_icon(sx, sy, state->backpack[i], ir, now);
+				draw_item_icon(sx, sy, state->backpack[i], ir, item_now);
 		} else {
 			int dot = (int)(5.0 * p + 0.5);
 
