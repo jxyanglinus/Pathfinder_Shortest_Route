@@ -105,6 +105,16 @@ static void clear_ring_anim(GameState *state)
 	state->ring_anim_from = 0.0;
 }
 
+static void clear_portal_anim(GameState *state)
+{
+	state->portal_anim = PORTAL_ANIM_NONE;
+	state->portal_anim_start = 0;
+	state->portal_src_col = 0;
+	state->portal_src_row = 0;
+	state->portal_dst_col = 0;
+	state->portal_dst_row = 0;
+}
+
 static void ring_anim_advance(GameState *state)
 {
 	unsigned long elapsed;
@@ -151,6 +161,7 @@ void game_reset(GameState *state)
 	state->gray_trans_start = 0;
 	state->gray_trans_from = 0.0;
 	clear_ring_anim(state);
+	clear_portal_anim(state);
 	state->move_anim_start = 0;
 	state->move_active = 0;
 	state->move_from_x = 0.0;
@@ -251,6 +262,7 @@ static void clear_session_flags(GameState *state)
 	state->gray_trans_start = 0;
 	state->gray_trans_from = 0.0;
 	clear_ring_anim(state);
+	clear_portal_anim(state);
 	s_tab_locked = 0;
 }
 
@@ -322,6 +334,7 @@ static void on_level_cleared(GameState *state)
 	state->portal_targeting = 0;
 	state->portal_pending_slot = -1;
 	clear_ring_anim(state);
+	clear_portal_anim(state);
 	reset_pointer_state();
 
 	if (state->current_level >= 0 && state->current_level < state->level_count) {
@@ -458,6 +471,98 @@ static void update_movement(GameState *state, unsigned long now)
 	if (dist > CAM_MAX_LAG) {
 		state->cam_x = px - dx / dist * CAM_MAX_LAG;
 		state->cam_y = py - dy / dist * CAM_MAX_LAG;
+	}
+}
+
+/* 传送动画结束：落点计步、收集金币，踏入终点则结算 */
+static void finish_portal_arrival(GameState *state, unsigned long now)
+{
+	int c = state->portal_dst_col;
+	int r = state->portal_dst_row;
+
+	state->portal_anim = PORTAL_ANIM_NONE;
+	state->player_col = c;
+	state->player_row = r;
+	state->steps++;
+	state->move_active = 0;
+	state->move_start = 0;
+	state->move_anim_start = now;
+	state->cam_x = c * CELL_SIZE + CELL_SIZE / 2.0;
+	state->cam_y = r * CELL_SIZE + CELL_SIZE / 2.0;
+	state->cam_tick = now;
+	finish_arrival_effects(state);
+}
+
+/* 推进传送动画阶段与镜头：展开 / 下沉阶段镜头停在起点，升起阶段平滑移到终点，消失阶段停在终点 */
+static void update_portal_anim(GameState *state, unsigned long now)
+{
+	if (state->portal_anim == PORTAL_ANIM_NONE)
+		return;
+
+	/* 动画期间灰度同步收起，完成后清理状态 */
+	if (state->gray_trans == GRAY_TRANS_CLOSING && !gray_transition_closing(state)) {
+		state->gray_trans = GRAY_TRANS_NONE;
+		state->gray_trans_from = 0.0;
+	}
+
+	for (;;) {
+		unsigned long elapsed = now >= state->portal_anim_start
+			? now - state->portal_anim_start : 0;
+		int dur;
+
+		if (state->portal_anim == PORTAL_ANIM_OPENING)
+			dur = PORTAL_OPEN_MS;
+		else if (state->portal_anim == PORTAL_ANIM_SINKING)
+			dur = PORTAL_SINK_MS;
+		else if (state->portal_anim == PORTAL_ANIM_RISING)
+			dur = PORTAL_RISE_MS;
+		else
+			dur = PORTAL_CLOSE_MS;
+
+		if (elapsed < (unsigned long)dur)
+			break;
+
+		state->portal_anim_start += (unsigned long)dur;
+		if (state->portal_anim == PORTAL_ANIM_OPENING) {
+			state->portal_anim = PORTAL_ANIM_SINKING;
+		} else if (state->portal_anim == PORTAL_ANIM_SINKING) {
+			state->portal_anim = PORTAL_ANIM_RISING;
+			state->player_col = state->portal_dst_col;
+			state->player_row = state->portal_dst_row;
+		} else if (state->portal_anim == PORTAL_ANIM_RISING) {
+			state->portal_anim = PORTAL_ANIM_CLOSING;
+		} else {
+			finish_portal_arrival(state, now);
+			return;
+		}
+	}
+
+	if (state->portal_anim == PORTAL_ANIM_RISING) {
+		unsigned long elapsed = now - state->portal_anim_start;
+		double t = (double)elapsed / (double)PORTAL_RISE_MS;
+		double e;
+		double sx = state->portal_src_col * CELL_SIZE + CELL_SIZE / 2.0;
+		double sy = state->portal_src_row * CELL_SIZE + CELL_SIZE / 2.0;
+		double dx = state->portal_dst_col * CELL_SIZE + CELL_SIZE / 2.0;
+		double dy = state->portal_dst_row * CELL_SIZE + CELL_SIZE / 2.0;
+
+		if (t < 0.0)
+			t = 0.0;
+		if (t > 1.0)
+			t = 1.0;
+		e = t * t * (3.0 - 2.0 * t);
+		state->cam_x = sx + (dx - sx) * e;
+		state->cam_y = sy + (dy - sy) * e;
+		state->cam_tick = now;
+	} else if (state->portal_anim == PORTAL_ANIM_OPENING ||
+		state->portal_anim == PORTAL_ANIM_SINKING) {
+		state->cam_x = state->portal_src_col * CELL_SIZE + CELL_SIZE / 2.0;
+		state->cam_y = state->portal_src_row * CELL_SIZE + CELL_SIZE / 2.0;
+		state->cam_tick = now;
+	} else if (state->portal_anim == PORTAL_ANIM_CLOSING) {
+		state->cam_x = state->portal_dst_col * CELL_SIZE + CELL_SIZE / 2.0;
+		state->cam_y = state->portal_dst_row * CELL_SIZE + CELL_SIZE / 2.0;
+		state->cam_tick = now;
 	}
 }
 
@@ -627,18 +732,18 @@ static void do_portal(GameState *state, int c, int r)
 {
 	unsigned long now = GetTickCount();
 
-	state->player_col = c;
-	state->player_row = r;
-	state->steps++;
-	state->move_anim_start = now;
-	/* 传送门保持瞬时传送：清空滑动过渡并让镜头直接对准落点 */
+	/* 确认落点后进入传送过场：蓝色入口在起点、红色出口在终点同时展开 */
+	state->portal_src_col = state->player_col;
+	state->portal_src_row = state->player_row;
+	state->portal_dst_col = c;
+	state->portal_dst_row = r;
+	state->portal_anim = PORTAL_ANIM_OPENING;
+	state->portal_anim_start = now;
 	state->move_active = 0;
 	state->move_start = 0;
-	state->cam_x = c * CELL_SIZE + CELL_SIZE / 2.0;
-	state->cam_y = r * CELL_SIZE + CELL_SIZE / 2.0;
+	state->cam_x = state->player_col * CELL_SIZE + CELL_SIZE / 2.0;
+	state->cam_y = state->player_row * CELL_SIZE + CELL_SIZE / 2.0;
 	state->cam_tick = now;
-
-	collect_coin_at(state, c, r);
 
 	state->portal_targeting = 0;
 	state->portal_pending_slot = -1;
@@ -649,11 +754,8 @@ static void do_portal(GameState *state, int c, int r)
 	clear_ring_anim(state);
 	s_target_pressed_col = -1;
 	s_target_pressed_row = -1;
-	/* 传送成功后退出道具模式，复用同心圆收缩过渡恢复彩色 */
+	/* 动画开始时同步收起灰度恢复彩色 */
 	start_gray_close(state, GRAY_MAX_RADIUS);
-
-	if (state->map.tiles[r][c] == TILE_END)
-		on_level_cleared(state);
 }
 
 static void cancel_portal(GameState *state)
@@ -720,6 +822,7 @@ static void open_pause(GameState *state)
 	state->selected_slot = -1;
 	state->play_menu_hover = 0;
 	clear_ring_anim(state);
+	clear_portal_anim(state);
 	s_mouse_pressed = -1;
 	s_menu_pressed = -1;
 	s_slot_pressed = -1;
@@ -1002,6 +1105,15 @@ static void handle_play_mouse(GameState *state, const ExMessage *msg)
 {
 	int slot;
 
+	if (state->portal_anim != PORTAL_ANIM_NONE) {
+		s_menu_pressed = -1;
+		s_slot_pressed = -1;
+		s_discard_pressed = -1;
+		s_target_pressed_col = -1;
+		s_target_pressed_row = -1;
+		return;
+	}
+
 	if (state->portal_targeting) {
 		int map_x = msg->x - camera_offset_x(state);
 		int map_y = msg->y - camera_offset_y(state);
@@ -1240,8 +1352,12 @@ void input_handle(GameState *state)
 
 		fog_clear_advance(state, now);
 		ring_anim_advance(state);
-		if (state->phase == PHASE_PLAYING)
-			update_movement(state, now);
+		if (state->phase == PHASE_PLAYING) {
+			if (state->portal_anim != PORTAL_ANIM_NONE)
+				update_portal_anim(state, now);
+			else
+				update_movement(state, now);
+		}
 	}
 
 	/* 抽取消息，保证 EasyX 窗口的消息队列正常流转，同时处理鼠标交互 */
@@ -1277,6 +1393,17 @@ void input_handle(GameState *state)
 		int closing;
 		int i;
 		int mx, my;
+
+		/* 传送过场期间锁定全部游玩交互，仅同步按键状态 */
+		if (state->portal_anim != PORTAL_ANIM_NONE) {
+			poll_play_keys_inactive(foreground);
+			(void)poll_key_edge(VK_ESCAPE, foreground);
+			if (!tab_down)
+				s_tab_locked = 0;
+			state->selected_slot = -1;
+			state->play_menu_hover = 0;
+			return;
+		}
 
 		if (state->gray_trans == GRAY_TRANS_CLOSING && !gray_transition_closing(state)) {
 			state->gray_trans = GRAY_TRANS_NONE;

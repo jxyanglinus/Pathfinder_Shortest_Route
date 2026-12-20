@@ -41,6 +41,16 @@
 #define RING_OPEN_MS  280
 #define RING_CLOSE_MS 220
 
+/* 传送门过场动画：双门展开 -> 角色下沉 -> 镜头移至终点并升起 -> 双门消失 */
+#define PORTAL_OPEN_MS   220
+#define PORTAL_SINK_MS   240
+#define PORTAL_RISE_MS   240
+#define PORTAL_CLOSE_MS  200
+#define PORTAL_SINK_DIST 112.0
+#define PORTAL_GROUND_RX 52.0
+#define PORTAL_GROUND_RY 24.0
+#define PORTAL_GROUND_Y_OFFSET 26
+
 /* 地图文件中的网格字符 */
 #define TILE_EMPTY  '0'
 #define TILE_WALL   '1'
@@ -183,6 +193,15 @@ typedef enum {
 	RING_ANIM_CLOSING
 } RingAnim;
 
+/* 传送门过场动画阶段 */
+typedef enum {
+	PORTAL_ANIM_NONE = 0,
+	PORTAL_ANIM_OPENING,
+	PORTAL_ANIM_SINKING,
+	PORTAL_ANIM_RISING,
+	PORTAL_ANIM_CLOSING
+} PortalAnimPhase;
+
 /* 临时清雾阶段：扩散 -> 全清保持 -> 收缩 */
 typedef enum {
 	FOG_CLEAR_NONE = 0,
@@ -232,6 +251,12 @@ typedef struct {
 	int ring_anim;
 	unsigned long ring_anim_start;
 	double ring_anim_from;
+	int portal_anim;
+	unsigned long portal_anim_start;
+	int portal_src_col;
+	int portal_src_row;
+	int portal_dst_col;
+	int portal_dst_row;
 	unsigned long move_anim_start;
 	int move_active;
 	double move_from_x;
