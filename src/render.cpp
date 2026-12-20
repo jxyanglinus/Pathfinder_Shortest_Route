@@ -696,25 +696,15 @@ static COLORREF sprite_color(char ch)
 	}
 }
 
-/* 传送门裁剪：角色下沉/升起时隐藏椭圆前沿以下像素，模拟进入与离开门洞 */
-static int s_portal_clip_active = 0;
-static double s_portal_clip_cx = 0.0;
+/* 传送门裁剪：下沉与升起时角色位于门体前沿之上，仅隐藏门底边缘以下的像素 */
+static int s_portal_clip_mode = 0;
 static double s_portal_clip_cy = 0.0;
 
-static int portal_sprite_hidden(int px, int py)
+static int portal_sprite_hidden(int py)
 {
-	double dx, rim;
-
-	if (!s_portal_clip_active)
+	if (s_portal_clip_mode == 0)
 		return 0;
-
-	dx = ((double)px + SPRITE_SCALE * 0.5 - s_portal_clip_cx) / PORTAL_GROUND_RX;
-	if (dx < -1.0)
-		dx = -1.0;
-	else if (dx > 1.0)
-		dx = 1.0;
-	rim = s_portal_clip_cy + PORTAL_GROUND_RY * sqrt(1.0 - dx * dx);
-	return ((double)py + SPRITE_SCALE * 0.5) > rim;
+	return ((double)py + SPRITE_SCALE * 0.5) > (s_portal_clip_cy + PORTAL_GROUND_RY);
 }
 
 /* 绘制单个角色像素块：dx/dy 为屏幕像素偏移，朝右时水平镜像源坐标 */
@@ -727,21 +717,20 @@ static void draw_sprite_pixel(int x0, int y0, int mirror, int sx, int sy, char c
 
 	px = x0 + (mirror ? (SPRITE_SIZE - 1 - sx) : sx) * SPRITE_SCALE + dx;
 	py = y0 + sy * SPRITE_SCALE + dy;
-	if (portal_sprite_hidden(px, py))
+	if (portal_sprite_hidden(py))
 		return;
 	setfillcolor(sprite_color(ch));
 	solidrectangle(px, py, px + SPRITE_SCALE - 1, py + SPRITE_SCALE - 1);
 }
 
-/* 传送动画中角色的垂直偏移与门洞裁剪参数 */
+/* 传送动画中角色的垂直偏移与门底裁剪位置 */
 static void portal_player_pose(const GameState *state, unsigned long now,
-	double *dy, int *clip, double *clip_cx, double *clip_cy)
+	double *dy, int *clip, double *clip_cy)
 {
 	unsigned long elapsed;
 
 	*dy = 0.0;
 	*clip = 0;
-	*clip_cx = 0.0;
 	*clip_cy = 0.0;
 
 	if (state->portal_anim != PORTAL_ANIM_SINKING &&
@@ -758,7 +747,6 @@ static void portal_player_pose(const GameState *state, unsigned long now,
 		e = t * t * (3.0 - 2.0 * t);
 		*dy = PORTAL_SINK_DIST * e;
 		*clip = 1;
-		*clip_cx = state->portal_src_col * CELL_SIZE + CELL_SIZE / 2.0 + s_cam_x;
 		*clip_cy = state->portal_src_row * CELL_SIZE + CELL_SIZE / 2.0 + s_cam_y +
 			PORTAL_GROUND_Y_OFFSET;
 	} else {
@@ -770,7 +758,6 @@ static void portal_player_pose(const GameState *state, unsigned long now,
 		e = t * t * (3.0 - 2.0 * t);
 		*dy = PORTAL_SINK_DIST * (1.0 - e);
 		*clip = 1;
-		*clip_cx = state->portal_dst_col * CELL_SIZE + CELL_SIZE / 2.0 + s_cam_x;
 		*clip_cy = state->portal_dst_row * CELL_SIZE + CELL_SIZE / 2.0 + s_cam_y +
 			PORTAL_GROUND_Y_OFFSET;
 	}
@@ -924,14 +911,14 @@ static void draw_player(const GameState *state)
 	int shadow_h = 9;
 	double portal_dy = 0.0;
 	int portal_clip = 0;
-	double clip_cx = 0.0, clip_cy = 0.0;
+	double clip_cy = 0.0;
 	int y, x;
 
 	/* 普通移动时角色世界坐标随动画插值，镜头缓动跟随，角色在屏幕内平滑滑动 */
 	player_render_center(state, now, &pwx, &pwy);
 	pcx = (int)(pwx + s_cam_x + 0.5);
 	base_pcy = (int)(pwy + s_cam_y + 0.5);
-	portal_player_pose(state, now, &portal_dy, &portal_clip, &clip_cx, &clip_cy);
+	portal_player_pose(state, now, &portal_dy, &portal_clip, &clip_cy);
 	pcy = base_pcy + (int)(portal_dy + 0.5);
 	x0 = pcx - CELL_SIZE / 2;
 	y0 = pcy - CELL_SIZE / 2;
@@ -980,8 +967,7 @@ static void draw_player(const GameState *state)
 			pcx + shadow_w, pcy + 39 + shadow_h);
 	}
 
-	s_portal_clip_active = portal_clip;
-	s_portal_clip_cx = clip_cx;
+	s_portal_clip_mode = portal_clip;
 	s_portal_clip_cy = clip_cy;
 
 	if (state->facing == FACE_UP) {
@@ -1016,7 +1002,7 @@ static void draw_player(const GameState *state)
 		int base_px = x0 + (mirror ? (SPRITE_SIZE - 1 - 17) : 17) * SPRITE_SCALE;
 		int gap_x = mirror ? base_px + SPRITE_SCALE - 1 : base_px;
 
-		if (!portal_sprite_hidden(gap_x, y0 + 20 * SPRITE_SCALE)) {
+		if (!portal_sprite_hidden(y0 + 20 * SPRITE_SCALE)) {
 			setfillcolor(sprite_color('O'));
 			solidrectangle(gap_x, y0 + 20 * SPRITE_SCALE, gap_x, y0 + 22 * SPRITE_SCALE + SPRITE_SCALE - 1);
 		}
@@ -1052,7 +1038,7 @@ static void draw_player(const GameState *state)
 			draw_sprite_pixel(x0, y0, mirror, x, y, ch, dx, head_dy);
 		}
 	}
-	s_portal_clip_active = 0;
+	s_portal_clip_mode = 0;
 }
 
 /* 统一提示框：A 雾蓝灰底色、圆角与细边框 */
@@ -2674,9 +2660,10 @@ void render_frame(const GameState *state)
 			/* 蓝色入口在起点、红色出口在终点；角色与双门绘制在灰度层之上保持彩色 */
 			draw_portal_floor(dcx, dcy, scale, 1, now);
 			draw_portal_floor(scx, scy, scale, 0, now);
-			draw_player(state);
+			/* 角色始终位于门体前沿高光弧之上，下沉与升起仅按门底边缘裁剪 */
 			draw_portal_front_rim(dcx, dcy, scale, 1);
 			draw_portal_front_rim(scx, scy, scale, 0);
+			draw_player(state);
 		} else if (state->portal_targeting) {
 			draw_portal_overlay(state);
 		} else if (state->backpack_open || ring_anim_closing_active(state)) {
