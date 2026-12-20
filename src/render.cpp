@@ -44,6 +44,7 @@
 #define COIN_SWING_PERIOD_MS 3000.0
 #define COIN_PI 3.14159265358979323846
 #define COIN_SWING_AMP (COIN_PI / 3.0)
+#define PORTAL_ICON_SPIN_MS 4800
 #define COL_TEXT        RGB(214, 220, 232)
 #define COL_TEXT_DIM    RGB(130, 138, 156)
 #define COL_ACCENT      RGB(96, 206, 255)
@@ -146,12 +147,17 @@ static void draw_coin(int cx, int cy, int radius)
 	outtextxy(cx - textwidth("$") / 2, cy - textheight("$") / 2, "$");
 }
 
-/* 道具图标：传送门为多层旋涡圆环，吸铁石为带描边与高光的 U 形磁铁，地图与背包槽位共用 */
-static void draw_item_icon(int cx, int cy, int item, int r)
+/* 道具图标：传送门为多层旋涡圆环，吸铁石为带描边与高光的 U 形磁铁，地图与背包槽位共用；
+   now 为动画时间（暂停时由调用方传入冻结时间戳），用于传送门的公转、呼吸与旋涡高光弧 */
+static void draw_item_icon(int cx, int cy, int item, int r, unsigned long now)
 {
 	if (item == ITEM_PORTAL) {
 		int rim = (r >= 20) ? 3 : 1;
 		int i;
+		double spin = (double)(now % (unsigned long)PORTAL_ICON_SPIN_MS) /
+			(double)PORTAL_ICON_SPIN_MS * 2.0 * COIN_PI;
+		double breathe = 0.5 + 0.5 * sin(spin * 2.0);
+		int core_r = r / 6 + (int)(breathe * (r >= 20 ? 1.6 : 0.9));
 
 		setlinestyle(PS_SOLID, rim);
 		setfillcolor(COL_ITEM_PORTAL_DARK);
@@ -168,23 +174,29 @@ static void draw_item_icon(int cx, int cy, int item, int r)
 		setfillcolor(COL_ITEM_PORTAL_MID);
 		solidcircle(cx, cy, r * 11 / 20);
 
-		setfillcolor(COL_ITEM_PORTAL_LIGHT);
+		/* 内圈光核随呼吸明暗变化 */
+		setfillcolor(mix_color(COL_ITEM_PORTAL_LIGHT, RGB(236, 252, 255),
+			0.15 + 0.35 * breathe));
 		solidcircle(cx, cy, r * 3 / 10);
 
-		setfillcolor(RGB(236, 252, 255));
-		solidcircle(cx, cy, r / 6);
+		setfillcolor(mix_color(RGB(236, 252, 255), COL_ITEM_PORTAL_LIGHT,
+			0.35 * (1.0 - breathe)));
+		solidcircle(cx, cy, core_r);
 
-		/* 左上方高光弧与环绕光点，增强旋涡层次 */
+		/* 缓慢旋转的旋涡高光弧与环绕光点 */
 		setlinecolor(COL_ITEM_PORTAL_LIGHT);
 		setlinestyle(PS_SOLID, rim);
 		arc(cx - r * 4 / 5, cy - r * 4 / 5, cx + r * 4 / 5, cy + r * 4 / 5,
-			COIN_PI * 1.05, COIN_PI * 1.55);
+			spin + COIN_PI * 1.05, spin + COIN_PI * 1.55);
 
-		setfillcolor(COL_ITEM_PORTAL_LIGHT);
 		for (i = 0; i < 4; i++) {
-			double ang = COIN_PI / 4.0 + i * COIN_PI / 2.0;
+			double ang = spin + COIN_PI / 4.0 + i * COIN_PI / 2.0;
+			double pulse = 0.5 + 0.5 * sin(spin * 2.0 + i * COIN_PI / 2.0);
 			int dx = (int)(cos(ang) * r * 0.62);
 			int dy = (int)(sin(ang) * r * 0.62);
+
+			setfillcolor(mix_color(COL_ITEM_PORTAL_LIGHT, RGB(236, 252, 255),
+				0.25 + 0.65 * pulse));
 			solidcircle(cx + dx, cy + dy, r / 12 + 1);
 		}
 	} else if (item == ITEM_MAGNET) {
@@ -1092,10 +1104,14 @@ static void draw_map(const GameState *state)
 			if (tile == TILE_PORTAL || tile == TILE_MAGNET || tile == TILE_LAMP) {
 				int cx = c * CELL_SIZE + CELL_SIZE / 2 + s_cam_x;
 				int cy = r * CELL_SIZE + CELL_SIZE / 2 + s_cam_y;
+				/* 多个传送门按行列错开相位，避免所有光点同步转动 */
+				unsigned long pnow = now +
+					(unsigned long)((r * 5 + c * 11) % 16) *
+					(PORTAL_ICON_SPIN_MS / 16);
 
 				setfillcolor(COL_GROUND_SHADOW);
 				solidellipse(cx - 26, cy + 22, cx + 26, cy + 38);
-				draw_item_icon(cx, cy, tile_to_item(tile), 30);
+				draw_item_icon(cx, cy, tile_to_item(tile), 30, pnow);
 			}
 		}
 
@@ -1764,6 +1780,7 @@ static void draw_backpack_ring(const GameState *state)
 {
 	const char *tip = "左键使用 · 右键丢弃 · 松开 Tab 关闭";
 	double p = ring_anim_progress(state);
+	unsigned long now = anim_time_now(state);
 	int pcx = WIN_W / 2;
 	int pcy = WIN_H / 2;
 	int ring_r;
@@ -1807,7 +1824,7 @@ static void draw_backpack_ring(const GameState *state)
 			int ir = (int)(14.0 * p + 0.5);
 
 			if (ir >= 2)
-				draw_item_icon(sx, sy, state->backpack[i], ir);
+				draw_item_icon(sx, sy, state->backpack[i], ir, now);
 		} else {
 			int dot = (int)(5.0 * p + 0.5);
 
