@@ -13,13 +13,25 @@
 #define COL_UI_BG       RGB(30, 36, 48)
 #define COL_UI_BORDER   RGB(58, 70, 92)
 #define COL_TITLE       RGB(242, 245, 250)
-#define COL_FLOOR_A     RGB(64, 67, 59)
-#define COL_FLOOR_B     RGB(58, 61, 54)
-#define COL_GRID        RGB(50, 53, 47)
-#define COL_WALL_BODY   RGB(92, 97, 110)
-#define COL_WALL_HI     RGB(132, 139, 154)
-#define COL_WALL_LO     RGB(58, 62, 72)
-#define COL_WALL_SHADOW RGB(32, 34, 39)
+#define COL_FLOOR_A     RGB(54, 61, 54)
+#define COL_FLOOR_B     RGB(47, 54, 48)
+#define COL_GRID        RGB(30, 35, 31)
+#define COL_STONE_SEAM  RGB(26, 31, 27)
+#define COL_STONE_HI    RGB(84, 94, 82)
+#define COL_STONE_LO    RGB(34, 40, 35)
+#define COL_STONE_PIT   RGB(22, 26, 23)
+#define COL_MOSS_DARK   RGB(38, 70, 46)
+#define COL_MOSS_MID    RGB(62, 106, 64)
+#define COL_MOSS_LIGHT  RGB(96, 148, 84)
+#define COL_MOSS_GLOW   RGB(150, 224, 138)
+#define COL_WALL_TOP    RGB(66, 78, 84)
+#define COL_WALL_TOP_HI RGB(98, 114, 120)
+#define COL_WALL_TOP_LO RGB(40, 50, 56)
+#define COL_WALL_MORTAR RGB(23, 29, 34)
+#define COL_WALL_FACE   RGB(44, 54, 60)
+#define COL_WALL_FACE_HI RGB(108, 126, 130)
+#define COL_WALL_FACE_LO RGB(20, 26, 31)
+#define COL_WALL_EDGE   RGB(14, 18, 22)
 #define COL_START       RGB(74, 134, 188)
 #define COL_END         RGB(216, 174, 80)
 #define COL_END_MARKER  RGB(214, 82, 82)
@@ -52,6 +64,12 @@
 
 #define RING_RADIUS    92
 #define RING_SLOT_SIZE 40
+
+/* 地图像素贴图：每格 25×25 逻辑像素、每像素 4×4 屏幕像素，与主角像素画比例一致 */
+#define TILE_PX         4
+#define TILE_LP         (CELL_SIZE / TILE_PX)
+#define FLOOR_VARIANTS  8
+#define WALL_VARIANTS   2
 
 /* 相机偏移，每帧渲染前由玩家所在格计算 */
 static int s_cam_x = 0;
@@ -454,13 +472,407 @@ static void draw_coin_spin(int cx, int cy, int radius, double angle)
 		mix_color(COL_COIN, COL_COIN_TEXT, face_t), ac, c < 0);
 }
 
-static void draw_floor(int c, int r)
-{
-	int x = c * CELL_SIZE + s_cam_x;
-	int y = r * CELL_SIZE + s_cam_y;
+/* 地图像素贴图缓存：地板与墙体按变体预先生成一次，绘制时整格贴图 */
+static IMAGE *s_floor_tiles[FLOOR_VARIANTS];
+static IMAGE *s_wall_tiles[16 * WALL_VARIANTS];
+static int s_tiles_ready = 0;
 
-	setfillcolor(((c + r) % 2 == 0) ? COL_FLOOR_A : COL_FLOOR_B);
-	solidrectangle(x, y, x + CELL_SIZE - 1, y + CELL_SIZE - 1);
+/* 确定性哈希：让每个格子的变体、苔藓与裂纹稳定分布，不随帧闪烁 */
+static unsigned int tile_hash(int c, int r, unsigned int salt)
+{
+	unsigned int h = (unsigned int)(c * 374761393) ^ (unsigned int)(r * 668265263) ^
+		(salt * 2246822519u);
+
+	h ^= h >> 13;
+	h *= 1274126177u;
+	h ^= h >> 16;
+	return h;
+}
+
+/* 在当前工作图像内按逻辑像素（4x4）填充矩形 */
+static void tile_px(int lx, int ly, int lw, int lh, COLORREF col)
+{
+	setfillcolor(col);
+	solidrectangle(lx * TILE_PX, ly * TILE_PX,
+		(lx + lw) * TILE_PX - 1, (ly + lh) * TILE_PX - 1);
+}
+
+static void tile_px_clip(int lx, int ly, int lw, int lh, COLORREF col,
+	int clip_l, int clip_t, int clip_r, int clip_b)
+{
+	int x0 = lx;
+	int y0 = ly;
+	int x1 = lx + lw;
+	int y1 = ly + lh;
+
+	if (x0 < clip_l)
+		x0 = clip_l;
+	if (y0 < clip_t)
+		y0 = clip_t;
+	if (x1 > clip_r)
+		x1 = clip_r;
+	if (y1 > clip_b)
+		y1 = clip_b;
+	if (x0 >= x1 || y0 >= y1)
+		return;
+	tile_px(x0, y0, x1 - x0, y1 - y0, col);
+}
+
+/* 抖动边缘的苔藓斑块：中心偏亮、外圈偏暗 */
+static void tile_moss_blob(int cx, int cy, int radius, unsigned int seed,
+	int clip_l, int clip_t, int clip_r, int clip_b)
+{
+	int dx, dy;
+
+	for (dy = -radius; dy <= radius; dy++)
+		for (dx = -radius; dx <= radius; dx++) {
+			int d2 = dx * dx + dy * dy;
+			int x = cx + dx;
+			int y = cy + dy;
+			unsigned int h;
+			COLORREF col;
+
+			if (d2 > radius * radius)
+				continue;
+			h = tile_hash(x, y, seed);
+			if (h % 6 == 0)
+				continue;
+			if (d2 <= (radius - 1) * (radius - 1) && (h & 3) != 0)
+				col = COL_MOSS_MID;
+			else
+				col = COL_MOSS_DARK;
+			if (d2 <= 1 && (h & 1))
+				col = COL_MOSS_LIGHT;
+			tile_px_clip(x, y, 1, 1, col, clip_l, clip_t, clip_r, clip_b);
+		}
+}
+
+/* 随机游走的石面裂纹，带少量分叉 */
+static void tile_crack(int x, int y, int steps, unsigned int seed,
+	int clip_l, int clip_t, int clip_r, int clip_b)
+{
+	int i;
+
+	for (i = 0; i < steps; i++) {
+		unsigned int h = tile_hash(x + i * 3, y, seed + (unsigned int)i);
+		int dir = (int)(h % 3) - 1;
+
+		tile_px_clip(x, y, 1, 1, COL_STONE_PIT, clip_l, clip_t, clip_r, clip_b);
+		if (h % 5 == 0)
+			tile_px_clip(x + (dir >= 0 ? 1 : -1), y + 1, 1, 1,
+				COL_STONE_PIT, clip_l, clip_t, clip_r, clip_b);
+		x += dir;
+		y += (int)((h >> 4) % 2);
+		if (x < clip_l + 1 || x > clip_r - 2 || y > clip_b - 2)
+			break;
+	}
+}
+
+/* 地板贴图：苔藓遗迹石板，外圈接缝与倒角形成网格感，内部错落石板缝、裂纹与苔藓 */
+static void build_floor_tile(int variant)
+{
+	unsigned int seed = (unsigned int)(variant * 7919 + 13);
+	COLORREF base = mix_color(COL_FLOOR_A, COL_FLOOR_B, (double)(variant % 4) / 4.0);
+	int bands[4];
+	int nb = 0;
+	int i, b;
+	int x, y;
+
+	tile_px(0, 0, TILE_LP, TILE_LP, base);
+
+	/* 外圈接缝与内圈明暗倒角 */
+	for (i = 0; i < TILE_LP; i++) {
+		tile_px(i, 0, 1, 1, mix_color(base, COL_STONE_SEAM, 0.75));
+		tile_px(0, i, 1, 1, mix_color(base, COL_STONE_SEAM, 0.75));
+		tile_px(i, TILE_LP - 1, 1, 1, COL_STONE_SEAM);
+		tile_px(TILE_LP - 1, i, 1, 1, COL_STONE_SEAM);
+	}
+	for (i = 1; i < TILE_LP - 1; i++) {
+		tile_px(i, 1, 1, 1, mix_color(base, COL_STONE_HI, 0.38));
+		tile_px(1, i, 1, 1, mix_color(base, COL_STONE_HI, 0.30));
+		tile_px(i, TILE_LP - 2, 1, 1, mix_color(base, COL_STONE_LO, 0.65));
+		tile_px(TILE_LP - 2, i, 1, 1, mix_color(base, COL_STONE_LO, 0.55));
+	}
+
+	/* 横向石板缝按变体错落，缝间再插入错开的竖向石缝 */
+	bands[nb++] = 0;
+	if (variant % 3 == 0) {
+		bands[nb++] = 12;
+	} else if (variant % 3 == 1) {
+		bands[nb++] = 8;
+		bands[nb++] = 17;
+	} else {
+		bands[nb++] = 9;
+		bands[nb++] = 18;
+	}
+	bands[nb] = TILE_LP;
+
+	for (b = 0; b < nb; b++) {
+		int top = bands[b];
+		int bottom = bands[b + 1];
+		int vx;
+		int y0, y1;
+
+		if (top > 0) {
+			for (x = 1; x < TILE_LP - 1; x++) {
+				tile_px(x, top, 1, 1, COL_STONE_SEAM);
+				if (tile_hash(x, top, seed) % 4 != 0)
+					tile_px(x, top + 1, 1, 1, mix_color(base, COL_STONE_LO, 0.45));
+				if (top + 2 < bottom && tile_hash(x, top, seed + 3) % 5 != 0)
+					tile_px(x, top - 1, 1, 1, mix_color(base, COL_STONE_HI, 0.32));
+			}
+		}
+
+		vx = 6 + (int)(tile_hash(variant, b, seed + 29) % 12);
+		y0 = top + (top > 0 ? 1 : 2);
+		y1 = bottom - (bottom < TILE_LP ? 1 : 2);
+		for (y = y0; y < y1; y++) {
+			tile_px(vx, y, 1, 1, COL_STONE_SEAM);
+			if (vx + 1 < TILE_LP - 1 && tile_hash(vx, y, seed + 5) % 5 != 0)
+				tile_px(vx + 1, y, 1, 1, mix_color(base, COL_STONE_LO, 0.40));
+			if (vx - 1 > 0 && tile_hash(vx, y, seed + 7) % 6 != 0)
+				tile_px(vx - 1, y, 1, 1, mix_color(base, COL_STONE_HI, 0.26));
+		}
+	}
+
+	/* 裂纹 */
+	if (variant % 2 == 0 || variant >= 6) {
+		unsigned int h = tile_hash(variant, 3, seed + 41);
+
+		tile_crack(3 + (int)(h % 18), 3 + (int)((h >> 5) % 14),
+			5 + (int)((h >> 9) % 4), seed + 43, 2, 2, TILE_LP - 1, TILE_LP - 1);
+	}
+
+	/* 苔藓：变体越靠后越浓密 */
+	{
+		int moss_count = (variant < 3) ? 1 : (variant < 6 ? 2 : 3);
+		int k;
+
+		for (k = 0; k < moss_count; k++) {
+			unsigned int h = tile_hash(variant, k, seed + 61);
+			int mx = 3 + (int)(h % 19);
+			int my = 3 + (int)((h >> 6) % 19);
+			int mr = (variant >= 6) ? 3 : 2;
+
+			tile_moss_blob(mx, my, mr, seed + 67 + (unsigned int)k * 13,
+				1, 1, TILE_LP - 1, TILE_LP - 1);
+		}
+	}
+
+	/* 小石粒与坑点 */
+	{
+		int k;
+
+		for (k = 0; k < 4; k++) {
+			unsigned int h = tile_hash(variant, k, seed + 83);
+			int px = 3 + (int)(h % 19);
+			int py = 3 + (int)((h >> 7) % 19);
+
+			if (h % 3 == 0)
+				tile_px(px, py, 1, 1, COL_STONE_PIT);
+			else
+				tile_px(px, py, 1, 1, mix_color(base, COL_STONE_HI, 0.55));
+		}
+	}
+}
+
+/* 墙体贴图：顶面砖块 + 朝向空地的立面，按四邻墙位掩码拼接；mask 位 1/2/4/8 表示北/东/南/西为墙 */
+static void build_wall_tile(int mask, int variant)
+{
+	unsigned int seed = (unsigned int)(mask * 131 + variant * 17 + 5);
+	int open_n = (mask & 1) == 0;
+	int open_e = (mask & 2) == 0;
+	int open_s = (mask & 4) == 0;
+	int open_w = (mask & 8) == 0;
+	int top_end = open_s ? 18 : TILE_LP;
+	COLORREF top_base = mix_color(COL_WALL_TOP, COL_WALL_TOP_HI,
+		variant == 0 ? 0.0 : 0.10);
+	int y, x, course;
+
+	tile_px(0, 0, TILE_LP, top_end, top_base);
+
+	/* 顶面砖块：每 6 行一层，层内错缝 */
+	for (course = 0; course * 6 < top_end; course++) {
+		int cy = course * 6;
+		int ch = top_end - cy;
+		int seam1, seam2;
+
+		if (ch > 6)
+			ch = 6;
+		if (ch >= 2) {
+			for (x = 0; x < TILE_LP; x++) {
+				if (tile_hash(x, cy, seed + 11) % 5 != 0)
+					tile_px(x, cy, 1, 1, mix_color(top_base, COL_WALL_TOP_HI, 0.52));
+				if (ch >= 3)
+					tile_px(x, cy + ch - 1, 1, 1, COL_WALL_MORTAR);
+			}
+		}
+		if (ch >= 4) {
+			unsigned int h = tile_hash(course, variant, seed + 23);
+
+			seam1 = 4 + (int)(h % 7);
+			seam2 = 13 + (int)((h >> 6) % 7);
+			for (y = cy + 1; y < cy + ch - 1; y++) {
+				tile_px(seam1, y, 1, 1, COL_WALL_MORTAR);
+				tile_px(seam2, y, 1, 1, COL_WALL_MORTAR);
+				if (tile_hash(seam1, y, seed) % 4 == 0)
+					tile_px(seam1 + 1, y, 1, 1, mix_color(top_base, COL_WALL_TOP_HI, 0.30));
+			}
+			for (x = 1; x < TILE_LP - 1; x++) {
+				if (tile_hash(x, cy + ch - 2, seed + 31) % 7 == 0)
+					tile_px(x, cy + ch - 2, 1, 1, mix_color(top_base, COL_WALL_TOP_LO, 0.55));
+				if (tile_hash(x, cy + 2, seed + 37) % 9 == 0)
+					tile_px(x, cy + 2, 2, 1, mix_color(top_base, COL_WALL_TOP_HI, 0.35));
+			}
+		}
+	}
+	if (!open_s) {
+		for (x = 0; x < TILE_LP; x++)
+			tile_px(x, TILE_LP - 1, 1, 1, COL_WALL_MORTAR);
+	}
+
+	/* 顶面右缘竖向砖缝，使相邻墙体块面清晰 */
+	for (y = 0; y < top_end; y++) {
+		if (tile_hash(TILE_LP - 1, y, seed + 43) % 6 != 0)
+			tile_px(TILE_LP - 1, y, 1, 1, COL_WALL_MORTAR);
+	}
+
+	/* 顶面裂纹 */
+	if ((mask + variant) % 3 == 0) {
+		unsigned int h = tile_hash(mask, variant, seed + 47);
+
+		tile_crack(4 + (int)(h % 14), 3 + (int)((h >> 5) % 9),
+			4 + (int)((h >> 9) % 3), seed + 53, 2, 2, TILE_LP - 1, top_end - 1);
+	}
+
+	/* 顶面苔藓：贴近边缘与砖缝分布 */
+	{
+		int count = 1 + (int)(tile_hash(mask, variant, seed + 59) % 2);
+		int k;
+
+		for (k = 0; k < count; k++) {
+			unsigned int h = tile_hash(mask, variant + k, seed + 61);
+			int mx = 2 + (int)(h % 21);
+			int my = 2 + (int)((h >> 6) % (top_end > 6 ? top_end - 4 : 4));
+
+			tile_moss_blob(mx, my, 2 + (int)((h >> 11) % 2),
+				seed + 67 + (unsigned int)k * 17, 1, 1, TILE_LP - 1, top_end - 1);
+		}
+	}
+
+	/* 朝向空地的侧边描边与倒角 */
+	if (open_n) {
+		for (x = 0; x < TILE_LP; x++) {
+			tile_px(x, 0, 1, 1, COL_WALL_EDGE);
+			if (top_end > 2)
+				tile_px(x, 1, 1, 1, mix_color(top_base, COL_WALL_TOP_HI, 0.35));
+		}
+	}
+	if (open_w) {
+		for (y = 0; y < top_end; y++) {
+			tile_px(0, y, 1, 1, COL_WALL_EDGE);
+			tile_px(1, y, 1, 1, mix_color(top_base, COL_WALL_TOP_HI, 0.28));
+		}
+	}
+	if (open_e) {
+		for (y = 0; y < top_end; y++) {
+			tile_px(TILE_LP - 1, y, 1, 1, COL_WALL_EDGE);
+			tile_px(TILE_LP - 2, y, 1, 1, mix_color(top_base, COL_WALL_TOP_LO, 0.45));
+		}
+	}
+
+	/* 下方朝向空地时的墙体立面：顶沿受光棱线、砖缝、底部阴影与垂挂苔藓 */
+	if (open_s) {
+		int fy = top_end;
+		int sx1, sx2;
+		unsigned int h;
+
+		tile_px(0, fy, TILE_LP, TILE_LP - fy, COL_WALL_FACE);
+
+		for (x = 0; x < TILE_LP; x++)
+			tile_px(x, fy, 1, 1, mix_color(COL_WALL_FACE_HI, COL_WALL_TOP_HI,
+				tile_hash(x, fy, seed + 71) % 4 == 0 ? 0.15 : 0.0));
+
+		h = tile_hash(mask, variant, seed + 73);
+		sx1 = 5 + (int)(h % 5);
+		sx2 = 15 + (int)((h >> 5) % 6);
+
+		/* 上层砖块竖缝（行 19~21）与横缝（行 22） */
+		for (y = fy + 1; y < fy + 4; y++) {
+			tile_px(sx1, y, 1, 1, COL_WALL_FACE_LO);
+			tile_px(sx2, y, 1, 1, COL_WALL_FACE_LO);
+		}
+		for (x = 0; x < TILE_LP; x++) {
+			tile_px(x, fy + 4, 1, 1, COL_WALL_FACE_LO);
+			if (tile_hash(x, fy + 4, seed + 77) % 5 == 0)
+				tile_px(x, fy + 5, 1, 1, mix_color(COL_WALL_FACE, COL_WALL_FACE_HI, 0.25));
+		}
+		/* 下层砖块竖缝（行 23）与底部暗影（行 24） */
+		for (y = fy + 5; y < TILE_LP - 1; y++) {
+			tile_px(sx1 + 2, y, 1, 1, COL_WALL_FACE_LO);
+			tile_px(sx2 - 2, y, 1, 1, COL_WALL_FACE_LO);
+		}
+		for (x = 0; x < TILE_LP; x++)
+			tile_px(x, TILE_LP - 1, 1, 1, COL_WALL_FACE_LO);
+
+		/* 垂挂苔藓与藤蔓 */
+		{
+			int k;
+			int strands = 2 + (int)(tile_hash(mask, variant, seed + 79) % 2);
+
+			for (k = 0; k < strands; k++) {
+				unsigned int vh = tile_hash(mask, variant + k * 7, seed + 83);
+				int vx = 2 + (int)(vh % (TILE_LP - 4));
+				int len = 2 + (int)((vh >> 6) % 5);
+				int j;
+
+				if (len > TILE_LP - 2 - fy)
+					len = TILE_LP - 2 - fy;
+				for (j = 0; j < len; j++) {
+					int yy = fy + 1 + j;
+					int xx = vx + ((j > 2 && ((vh >> (j + 8)) & 1)) ? 1 : 0);
+
+					if (xx >= TILE_LP - 1)
+						xx = TILE_LP - 2;
+					tile_px(xx, yy, 1, 1, j < 2 ? COL_MOSS_MID : COL_MOSS_DARK);
+				}
+			}
+		}
+
+		if (open_w) {
+			for (y = fy; y < TILE_LP; y++)
+				tile_px(0, y, 1, 1, COL_WALL_EDGE);
+		}
+		if (open_e) {
+			for (y = fy; y < TILE_LP; y++)
+				tile_px(TILE_LP - 1, y, 1, 1, COL_WALL_EDGE);
+		}
+	}
+}
+
+static void ensure_tiles_ready(void)
+{
+	int i, m, v;
+
+	if (s_tiles_ready)
+		return;
+
+	for (i = 0; i < FLOOR_VARIANTS; i++) {
+		s_floor_tiles[i] = new IMAGE(CELL_SIZE, CELL_SIZE);
+		SetWorkingImage(s_floor_tiles[i]);
+		build_floor_tile(i);
+	}
+	for (m = 0; m < 16; m++) {
+		for (v = 0; v < WALL_VARIANTS; v++) {
+			IMAGE *img = new IMAGE(CELL_SIZE, CELL_SIZE);
+
+			s_wall_tiles[m * WALL_VARIANTS + v] = img;
+			SetWorkingImage(img);
+			build_wall_tile(m, v);
+		}
+	}
+	SetWorkingImage(NULL);
+	s_tiles_ready = 1;
 }
 
 /* 计算当前镜头下可见的格子范围，并对地图边界做裁剪；大尺寸地图只绘制可见区域 */
@@ -485,113 +897,205 @@ static void visible_cell_range(const GameState *state, int *c0, int *c1, int *r0
 	*r1 = rr1;
 }
 
-static void draw_grid(const GameState *state)
+/* 四邻墙位掩码：地图外按墙体处理，使边界墙自然衔接；位 1/2/4/8 为北/东/南/西 */
+static int wall_neighbor_mask(const GameState *state, int c, int r)
 {
+	int mask = 0;
+
+	if (r - 1 < 0 || state->map.tiles[r - 1][c] == TILE_WALL)
+		mask |= 1;
+	if (c + 1 >= state->map.cols || state->map.tiles[r][c + 1] == TILE_WALL)
+		mask |= 2;
+	if (r + 1 >= state->map.rows || state->map.tiles[r + 1][c] == TILE_WALL)
+		mask |= 4;
+	if (c - 1 < 0 || state->map.tiles[r][c - 1] == TILE_WALL)
+		mask |= 8;
+	return mask;
+}
+
+/* 在屏幕坐标下按逻辑像素（4x4）填充矩形 */
+static void screen_px(int x0, int y0, int lx, int ly, int lw, int lh, COLORREF col)
+{
+	setfillcolor(col);
+	solidrectangle(x0 + lx * TILE_PX, y0 + ly * TILE_PX,
+		x0 + (lx + lw) * TILE_PX - 1, y0 + (ly + lh) * TILE_PX - 1);
+}
+
+/* 起终点标记：像素符文空心方框，蓝起红终，四边中点带脉动光点 */
+static void draw_cell_marker(int col, int row, int is_end, unsigned long now)
+{
+	int x0 = col * CELL_SIZE + s_cam_x;
+	int y0 = row * CELL_SIZE + s_cam_y;
+	COLORREF base = is_end ? COL_END_MARKER : COL_START;
+	COLORREF light = mix_color(base, RGB(255, 255, 255), 0.45);
+	COLORREF dark = mix_color(base, RGB(0, 0, 0), 0.48);
+	COLORREF glow;
+	double pulse = 0.5 + 0.5 * sin((double)(now % 2400) / 2400.0 * 2.0 * COIN_PI);
+
+	/* 外框占 2..22，厚 2 逻辑像素（8px），中空保持地板可见 */
+	screen_px(x0, y0, 2, 2, 21, 2, base);
+	screen_px(x0, y0, 2, 21, 21, 2, base);
+	screen_px(x0, y0, 2, 4, 2, 17, base);
+	screen_px(x0, y0, 21, 4, 2, 17, base);
+
+	/* 倒角高光与暗边 */
+	screen_px(x0, y0, 2, 2, 21, 1, light);
+	screen_px(x0, y0, 2, 2, 1, 17, light);
+	screen_px(x0, y0, 2, 22, 21, 1, dark);
+	screen_px(x0, y0, 22, 4, 1, 19, dark);
+
+	/* 内圈阴刻 */
+	screen_px(x0, y0, 4, 4, 17, 1, dark);
+	screen_px(x0, y0, 4, 20, 17, 1, dark);
+	screen_px(x0, y0, 4, 4, 1, 17, dark);
+	screen_px(x0, y0, 20, 4, 1, 17, dark);
+
+	/* 四角缺口装饰 */
+	screen_px(x0, y0, 2, 2, 2, 2, light);
+	screen_px(x0, y0, 21, 2, 2, 2, light);
+	screen_px(x0, y0, 2, 21, 2, 2, dark);
+	screen_px(x0, y0, 21, 21, 2, 2, dark);
+
+	/* 四边中点脉动符文点 */
+	glow = mix_color(base, RGB(255, 255, 255), 0.35 + 0.5 * pulse);
+	screen_px(x0, y0, 12, 2, 1, 2, glow);
+	screen_px(x0, y0, 12, 21, 1, 2, glow);
+	screen_px(x0, y0, 2, 12, 2, 1, glow);
+	screen_px(x0, y0, 21, 12, 2, 1, glow);
+}
+
+/* 苔藓微光：墙体顶面与浓苔藓地板上按格确定性散布 1 个缓慢明灭的光点 */
+static void draw_moss_glow(const GameState *state, unsigned long now,
+	int c0, int c1, int r0, int r1)
+{
+	int r, c;
+
+	for (r = r0; r <= r1; r++)
+		for (c = c0; c <= c1; c++) {
+			int is_wall = (state->map.tiles[r][c] == TILE_WALL);
+			unsigned int h;
+			int lx, ly, x, y;
+			double pulse;
+			COLORREF col;
+
+			if (!is_wall) {
+				int fv = (int)(tile_hash(c, r, 7) % FLOOR_VARIANTS);
+
+				if (fv < 6)
+					continue;
+			}
+
+			h = tile_hash(c, r, 131);
+			lx = 3 + (int)((h >> 3) % 19);
+			ly = is_wall ? (2 + (int)((h >> 9) % 14)) : (3 + (int)((h >> 9) % 19));
+			x = c * CELL_SIZE + s_cam_x + lx * TILE_PX;
+			y = r * CELL_SIZE + s_cam_y + ly * TILE_PX;
+			pulse = 0.5 + 0.5 * sin((double)(now % 2600) / 2600.0 * 2.0 * COIN_PI +
+				(double)(h % 100) * 0.0628);
+			col = mix_color(COL_MOSS_DARK, COL_MOSS_GLOW, 0.15 + 0.55 * pulse);
+			setfillcolor(col);
+			solidrectangle(x, y, x + TILE_PX - 1, y + TILE_PX - 1);
+		}
+}
+
+/* 空气中缓慢漂浮的孢子光尘：位置由时间确定性计算，限制在地图可见范围内 */
+static void draw_drifting_spores(const GameState *state, unsigned long now)
+{
+	int mx0 = s_cam_x;
+	int my0 = s_cam_y;
+	int x0 = mx0 > 0 ? mx0 : 0;
+	int y0 = my0 > 0 ? my0 : 0;
+	int x1 = mx0 + map_pixel_w(&state->map) < WIN_W ?
+		mx0 + map_pixel_w(&state->map) : WIN_W;
+	int y1 = my0 + map_pixel_h(&state->map) < WIN_H ?
+		my0 + map_pixel_h(&state->map) : WIN_H;
+	int w = x1 - x0;
+	int h = y1 - y0;
+	double sec = (double)(now % 1000000) / 1000.0;
 	int i;
-	int c0, c1, r0, r1;
-	int x0, x1, y0, y1;
 
-	visible_cell_range(state, &c0, &c1, &r0, &r1);
-	x0 = s_cam_x + c0 * CELL_SIZE;
-	x1 = s_cam_x + (c1 + 1) * CELL_SIZE - 1;
-	y0 = s_cam_y + r0 * CELL_SIZE;
-	y1 = s_cam_y + (r1 + 1) * CELL_SIZE - 1;
+	if (w <= 0 || h <= 0)
+		return;
 
-	setlinecolor(COL_GRID);
-	setlinestyle(PS_SOLID, 2);
-	for (i = c0; i <= c1 + 1; i++) {
-		if (i <= 0 || i >= state->map.cols)
-			continue;
-		line(s_cam_x + i * CELL_SIZE, y0, s_cam_x + i * CELL_SIZE, y1);
+	for (i = 0; i < 18; i++) {
+		unsigned int hs = tile_hash(i, 3, 211);
+		double speed = 4.0 + (double)(hs % 7);
+		double px = (double)(hs % 1000) / 1000.0 * (double)w + sec * speed;
+		double py = (double)((hs >> 10) % 1000) / 1000.0 * (double)h -
+			sec * (speed * 0.35);
+		double sway = sin(sec * 0.9 + (double)i * 1.7) * 6.0;
+		double twinkle;
+		COLORREF col;
+		int x, y;
+
+		px = fmod(px + sway, (double)w);
+		if (px < 0.0)
+			px += w;
+		py = fmod(py, (double)h);
+		if (py < 0.0)
+			py += h;
+		x = x0 + (int)px;
+		y = y0 + (int)py;
+		twinkle = 0.5 + 0.5 * sin(sec * 1.6 + (double)i * 2.3);
+		col = mix_color(COL_MOSS_DARK, COL_MOSS_GLOW, 0.18 + 0.30 * twinkle);
+		setfillcolor(col);
+		if (i % 5 == 0)
+			solidrectangle(x, y, x + 2, y + 2);
+		else
+			solidrectangle(x, y, x + 1, y + 1);
 	}
-	for (i = r0; i <= r1 + 1; i++) {
-		if (i <= 0 || i >= state->map.rows)
-			continue;
-		line(x0, s_cam_y + i * CELL_SIZE, x1, s_cam_y + i * CELL_SIZE);
-	}
-}
-
-/* 墙体由投影、主体、亮面、暗面四层叠出立体感 */
-static void draw_wall(int c, int r)
-{
-	int x = c * CELL_SIZE + s_cam_x;
-	int y = r * CELL_SIZE + s_cam_y;
-	int x2 = x + CELL_SIZE - 1;
-	int y2 = y + CELL_SIZE - 1;
-
-	setfillcolor(COL_WALL_SHADOW);
-	solidrectangle(x + 6, y2 - 6, x2 + 6, y2 + 6);
-	solidrectangle(x2 - 6, y + 6, x2 + 6, y2);
-
-	setfillcolor(COL_WALL_BODY);
-	solidrectangle(x, y, x2, y2);
-
-	setfillcolor(COL_WALL_HI);
-	solidrectangle(x, y, x2, y + 6);
-	solidrectangle(x, y, x + 6, y2);
-
-	setfillcolor(COL_WALL_LO);
-	solidrectangle(x, y2 - 6, x2, y2);
-	solidrectangle(x2 - 6, y, x2, y2);
-}
-
-/* 格子内的空心方框标记，起点与终点共用同一造型 */
-static void draw_cell_box(int col, int row, COLORREF color)
-{
-	int x = col * CELL_SIZE + s_cam_x;
-	int y = row * CELL_SIZE + s_cam_y;
-	int x2 = x + CELL_SIZE - 1;
-	int y2 = y + CELL_SIZE - 1;
-
-	setfillcolor(color);
-	solidrectangle(x + 8, y + 8, x2 - 8, y + 13);
-	solidrectangle(x + 8, y2 - 13, x2 - 8, y2 - 8);
-	solidrectangle(x + 8, y + 8, x + 13, y2 - 8);
-	solidrectangle(x2 - 13, y + 8, x2 - 8, y2 - 8);
-}
-
-static void draw_start_marker(const GameState *state)
-{
-	draw_cell_box(state->map.start_col, state->map.start_row, COL_START);
-}
-
-static void draw_end_marker(const GameState *state)
-{
-	draw_cell_box(state->map.end_col, state->map.end_row, COL_END_MARKER);
 }
 
 static void draw_map(const GameState *state)
 {
-	/* 局内菜单暂停时冻结金币摆动，使用打开菜单那一刻的时间戳 */
-	DWORD now = (state->phase == PHASE_PAUSED) ? (DWORD)state->pause_tick : GetTickCount();
-	double t = (double)(now % (DWORD)COIN_SWING_PERIOD_MS) / COIN_SWING_PERIOD_MS;
+	/* 局内菜单暂停时冻结金币摆动、苔藓微光与孢子漂浮 */
+	unsigned long now = anim_time_now(state);
+	double t = (double)(now % (unsigned long)COIN_SWING_PERIOD_MS) /
+		COIN_SWING_PERIOD_MS;
 	int r, c;
 	int c0, c1, r0, r1;
 
+	ensure_tiles_ready();
 	visible_cell_range(state, &c0, &c1, &r0, &r1);
 
+	/* 地板：预生成像素贴图按格拼接，接缝与倒角形成网格感 */
 	for (r = r0; r <= r1; r++)
-		for (c = c0; c <= c1; c++)
-			draw_floor(c, r);
+		for (c = c0; c <= c1; c++) {
+			int x = c * CELL_SIZE + s_cam_x;
+			int y = r * CELL_SIZE + s_cam_y;
+			int fv = (int)(tile_hash(c, r, 7) % FLOOR_VARIANTS);
 
-	draw_grid(state);
+			putimage(x, y, s_floor_tiles[fv]);
+		}
 
+	/* 墙体：按四邻墙位掩码选择带立面、描边与砖块的预生成贴图 */
 	for (r = r0; r <= r1; r++)
-		for (c = c0; c <= c1; c++)
-			if (state->map.tiles[r][c] == TILE_WALL)
-				draw_wall(c, r);
+		for (c = c0; c <= c1; c++) {
+			if (state->map.tiles[r][c] == TILE_WALL) {
+				int x = c * CELL_SIZE + s_cam_x;
+				int y = r * CELL_SIZE + s_cam_y;
+				int mask = wall_neighbor_mask(state, c, r);
+				int wv = (int)(tile_hash(c, r, 19) % WALL_VARIANTS);
+
+				putimage(x, y, s_wall_tiles[mask * WALL_VARIANTS + wv]);
+			}
+		}
+
+	/* 轻微环境动效：苔藓微光与漂浮孢子 */
+	draw_moss_glow(state, now, c0, c1, r0, r1);
+	draw_drifting_spores(state, now);
 
 	for (r = r0; r <= r1; r++)
 		for (c = c0; c <= c1; c++) {
-			char t = state->map.tiles[r][c];
+			char tile = state->map.tiles[r][c];
 
-			if (t == TILE_PORTAL || t == TILE_MAGNET || t == TILE_LAMP) {
+			if (tile == TILE_PORTAL || tile == TILE_MAGNET || tile == TILE_LAMP) {
 				int cx = c * CELL_SIZE + CELL_SIZE / 2 + s_cam_x;
 				int cy = r * CELL_SIZE + CELL_SIZE / 2 + s_cam_y;
 
 				setfillcolor(COL_GROUND_SHADOW);
 				solidellipse(cx - 26, cy + 22, cx + 26, cy + 38);
-				draw_item_icon(cx, cy, tile_to_item(t), 30);
+				draw_item_icon(cx, cy, tile_to_item(tile), 30);
 			}
 		}
 
@@ -613,9 +1117,9 @@ static void draw_map(const GameState *state)
 	/* 玩家站在起点上时不再重复绘制起点标记，避免外圈露出蓝框 */
 	if (state->player_col != state->map.start_col ||
 		state->player_row != state->map.start_row)
-		draw_start_marker(state);
+		draw_cell_marker(state->map.start_col, state->map.start_row, 0, now);
 
-	draw_end_marker(state);
+	draw_cell_marker(state->map.end_col, state->map.end_row, 1, now);
 }
 
 /* 吸铁石吸附中的飞行金币：按缓入曲线加速飞向主角并逐渐缩小，暂停时冻结 */
