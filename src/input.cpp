@@ -84,6 +84,42 @@ static void start_gray_close(GameState *state, double from)
 	state->gray_trans_start = GetTickCount();
 }
 
+static void start_ring_open(GameState *state, double from)
+{
+	state->ring_anim = RING_ANIM_OPENING;
+	state->ring_anim_from = from;
+	state->ring_anim_start = GetTickCount();
+}
+
+static void start_ring_close(GameState *state, double from)
+{
+	state->ring_anim = RING_ANIM_CLOSING;
+	state->ring_anim_from = from;
+	state->ring_anim_start = GetTickCount();
+}
+
+static void clear_ring_anim(GameState *state)
+{
+	state->ring_anim = RING_ANIM_NONE;
+	state->ring_anim_start = 0;
+	state->ring_anim_from = 0.0;
+}
+
+static void ring_anim_advance(GameState *state)
+{
+	unsigned long elapsed;
+
+	if (state->ring_anim == RING_ANIM_OPENING) {
+		elapsed = (unsigned long)(GetTickCount() - state->ring_anim_start);
+		if (elapsed >= (unsigned long)RING_OPEN_MS)
+			clear_ring_anim(state);
+	} else if (state->ring_anim == RING_ANIM_CLOSING) {
+		elapsed = (unsigned long)(GetTickCount() - state->ring_anim_start);
+		if (elapsed >= (unsigned long)RING_CLOSE_MS)
+			clear_ring_anim(state);
+	}
+}
+
 void game_reset(GameState *state)
 {
 	int r, c;
@@ -114,6 +150,7 @@ void game_reset(GameState *state)
 	state->gray_trans = GRAY_TRANS_NONE;
 	state->gray_trans_start = 0;
 	state->gray_trans_from = 0.0;
+	clear_ring_anim(state);
 	state->move_anim_start = 0;
 	state->move_active = 0;
 	state->move_from_x = 0.0;
@@ -213,6 +250,7 @@ static void clear_session_flags(GameState *state)
 	state->gray_trans = GRAY_TRANS_NONE;
 	state->gray_trans_start = 0;
 	state->gray_trans_from = 0.0;
+	clear_ring_anim(state);
 	s_tab_locked = 0;
 }
 
@@ -283,6 +321,7 @@ static void on_level_cleared(GameState *state)
 	state->selected_slot = -1;
 	state->portal_targeting = 0;
 	state->portal_pending_slot = -1;
+	clear_ring_anim(state);
 	reset_pointer_state();
 
 	if (state->current_level >= 0 && state->current_level < state->level_count) {
@@ -493,10 +532,13 @@ static void use_slot_item(GameState *state, int slot)
 		return;
 
 	if (item == ITEM_MAGNET) {
+		double ring_from = ring_anim_progress(state);
+
 		use_magnet(state);
 		state->backpack[slot] = ITEM_NONE;
-		/* 立即收起背包并恢复正常彩色，完整展示金币被吸附的过程 */
+		/* 立即恢复正常彩色并播放圆环收回动画，完整展示金币被吸附的过程 */
 		state->backpack_open = 0;
+		start_ring_close(state, ring_from);
 		state->selected_slot = -1;
 		state->gray_trans = GRAY_TRANS_NONE;
 		state->gray_trans_start = 0;
@@ -514,16 +556,19 @@ static void use_slot_item(GameState *state, int slot)
 		state->selected_slot = -1;
 		state->gray_trans = GRAY_TRANS_NONE;
 		state->gray_trans_from = 0.0;
+		clear_ring_anim(state);
 		s_tab_locked = 1;
 		s_slot_pressed = -1;
 		s_discard_pressed = -1;
 	} else if (item == ITEM_LAMP) {
 		unsigned long now = GetTickCount();
 		double cur_radius;
+		double ring_from = ring_anim_progress(state);
 
 		state->backpack[slot] = ITEM_NONE;
-		/* 立即收起背包并恢复正常彩色，完整展示迷雾退散 */
+		/* 立即恢复正常彩色并播放圆环收回动画，完整展示迷雾退散 */
 		state->backpack_open = 0;
+		start_ring_close(state, ring_from);
 		state->selected_slot = -1;
 		state->gray_trans = GRAY_TRANS_NONE;
 		state->gray_trans_start = 0;
@@ -601,6 +646,7 @@ static void do_portal(GameState *state, int c, int r)
 	state->portal_hover_row = -1;
 	state->backpack_open = 0;
 	state->selected_slot = -1;
+	clear_ring_anim(state);
 	s_target_pressed_col = -1;
 	s_target_pressed_row = -1;
 	/* 传送成功后退出道具模式，复用同心圆收缩过渡恢复彩色 */
@@ -627,10 +673,12 @@ static void cancel_portal(GameState *state)
 	/* 取消选点：仍按住 Tab 时回到圆环并保持全屏黑白，否则从全屏收缩恢复彩色 */
 	if ((GetAsyncKeyState(VK_TAB) & 0x8000) != 0) {
 		state->backpack_open = 1;
+		start_ring_open(state, 0.0);
 		state->gray_trans = GRAY_TRANS_NONE;
 		state->gray_trans_from = 0.0;
 	} else {
 		state->backpack_open = 0;
+		clear_ring_anim(state);
 		start_gray_close(state, GRAY_MAX_RADIUS);
 	}
 }
@@ -671,6 +719,7 @@ static void open_pause(GameState *state)
 	state->backpack_open = 0;
 	state->selected_slot = -1;
 	state->play_menu_hover = 0;
+	clear_ring_anim(state);
 	s_mouse_pressed = -1;
 	s_menu_pressed = -1;
 	s_slot_pressed = -1;
@@ -1190,6 +1239,7 @@ void input_handle(GameState *state)
 		unsigned long now = GetTickCount();
 
 		fog_clear_advance(state, now);
+		ring_anim_advance(state);
 		if (state->phase == PHASE_PLAYING)
 			update_movement(state, now);
 	}
@@ -1242,7 +1292,10 @@ void input_handle(GameState *state)
 			if (!tab_down) {
 				s_tab_locked = 0;
 			} else if (!s_tab_locked) {
+				double ring_from = ring_anim_progress(state);
+
 				start_gray_open(state, gray_transition_radius(state));
+				start_ring_open(state, ring_from);
 				state->backpack_open = 1;
 				closing = 0;
 			}
@@ -1250,7 +1303,10 @@ void input_handle(GameState *state)
 			if (!s_tab_locked && !state->backpack_open) {
 				double from = (state->gray_trans == GRAY_TRANS_OPENING)
 					? gray_transition_radius(state) : GRAY_RING_RADIUS;
+				double ring_from = ring_anim_progress(state);
+
 				start_gray_open(state, from);
+				start_ring_open(state, ring_from);
 				state->backpack_open = 1;
 			}
 		} else {
@@ -1258,10 +1314,13 @@ void input_handle(GameState *state)
 			if (state->backpack_open) {
 				double from = (state->gray_trans == GRAY_TRANS_OPENING)
 					? gray_transition_radius(state) : GRAY_MAX_RADIUS;
+				double ring_from = ring_anim_progress(state);
+
 				state->backpack_open = 0;
 				state->selected_slot = -1;
 				s_slot_pressed = -1;
 				s_discard_pressed = -1;
+				start_ring_close(state, ring_from);
 				start_gray_close(state, from);
 				closing = 1;
 			}

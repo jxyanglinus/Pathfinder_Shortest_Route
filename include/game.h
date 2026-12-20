@@ -37,6 +37,10 @@
 #define GRAY_OPEN_MS     1000
 #define GRAY_CLOSE_MS    500
 
+/* 圆环背包展开与收回动画：整体从屏幕中心放大 / 缩回 */
+#define RING_OPEN_MS  280
+#define RING_CLOSE_MS 220
+
 /* 地图文件中的网格字符 */
 #define TILE_EMPTY  '0'
 #define TILE_WALL   '1'
@@ -172,6 +176,13 @@ typedef enum {
 	GRAY_TRANS_CLOSING
 } GrayTransition;
 
+/* 圆环背包展开/收回动画状态 */
+typedef enum {
+	RING_ANIM_NONE = 0,
+	RING_ANIM_OPENING,
+	RING_ANIM_CLOSING
+} RingAnim;
+
 /* 临时清雾阶段：扩散 -> 全清保持 -> 收缩 */
 typedef enum {
 	FOG_CLEAR_NONE = 0,
@@ -218,6 +229,9 @@ typedef struct {
 	int gray_trans;
 	unsigned long gray_trans_start;
 	double gray_trans_from;
+	int ring_anim;
+	unsigned long ring_anim_start;
+	double ring_anim_from;
 	unsigned long move_anim_start;
 	int move_active;
 	double move_from_x;
@@ -390,6 +404,51 @@ static int gray_transition_closing(const GameState *state)
 {
 	return state->gray_trans == GRAY_TRANS_CLOSING &&
 		(unsigned long)(GetTickCount() - state->gray_trans_start) < GRAY_CLOSE_MS;
+}
+
+/* 当前圆环动画进度 0..1：展开时缓出放大，收回时平滑缩回；无动画时按背包是否打开取 0 或 1 */
+static double ring_anim_progress(const GameState *state)
+{
+	double from = state->ring_anim_from;
+	double to;
+	double t;
+	double eased;
+	unsigned long elapsed;
+	int duration;
+
+	if (state->ring_anim == RING_ANIM_OPENING) {
+		to = 1.0;
+		duration = RING_OPEN_MS;
+	} else if (state->ring_anim == RING_ANIM_CLOSING) {
+		to = 0.0;
+		duration = RING_CLOSE_MS;
+	} else {
+		return state->backpack_open ? 1.0 : 0.0;
+	}
+
+	elapsed = (unsigned long)(GetTickCount() - state->ring_anim_start);
+	t = (double)elapsed / (double)duration;
+	if (t < 0.0)
+		t = 0.0;
+	if (t > 1.0)
+		t = 1.0;
+
+	if (state->ring_anim == RING_ANIM_OPENING) {
+		double u = 1.0 - t;
+
+		eased = 1.0 - u * u * u;
+	} else {
+		eased = t * t * (3.0 - 2.0 * t);
+	}
+
+	return from + eased * (to - from);
+}
+
+/* 圆环收回动画是否仍在进行，用于在背包逻辑关闭后继续绘制收缩过程 */
+static int ring_anim_closing_active(const GameState *state)
+{
+	return state->ring_anim == RING_ANIM_CLOSING &&
+		(unsigned long)(GetTickCount() - state->ring_anim_start) < RING_CLOSE_MS;
 }
 
 static int tile_to_item(char ch)

@@ -1049,28 +1049,43 @@ static void draw_portal_overlay(const GameState *state)
 	outtextxy(bx + 18, by + 8, tip);
 }
 
-/* 屏幕中心固定的 6 槽圆环背包，内容保持彩色 */
+/* 屏幕中心固定的 6 槽圆环背包，内容保持彩色；整体按动画进度从中心放大 / 缩回 */
 static void draw_backpack_ring(const GameState *state)
 {
 	const char *tip = "左键使用 · 右键丢弃 · 松开 Tab 关闭";
+	double p = ring_anim_progress(state);
 	int pcx = WIN_W / 2;
 	int pcy = WIN_H / 2;
-	int half = RING_SLOT_SIZE / 2;
+	int ring_r;
 	int i;
 	int tw, th, bx, by;
 
-	setlinestyle(PS_SOLID, 3);
-	setlinecolor(RGB(78, 86, 108));
-	circle(pcx, pcy, RING_RADIUS);
+	if (p <= 0.0)
+		return;
+
+	ring_r = (int)(RING_RADIUS * p + 0.5);
+	if (ring_r >= 1) {
+		setlinestyle(PS_SOLID, 3);
+		setlinecolor(RGB(78, 86, 108));
+		circle(pcx, pcy, ring_r);
+	}
 
 	for (i = 0; i < BACKPACK_SLOTS; i++) {
-		int sx, sy;
+		double angle = -COIN_PI / 2.0 + i * (2.0 * COIN_PI / BACKPACK_SLOTS);
+		double ox = cos(angle) * RING_RADIUS * p;
+		double oy = sin(angle) * RING_RADIUS * p;
+		int sx = pcx + (int)(ox + (ox >= 0 ? 0.5 : -0.5));
+		int sy = pcy + (int)(oy + (oy >= 0 ? 0.5 : -0.5));
+		int half = (int)((RING_SLOT_SIZE / 2.0) * p + 0.5);
+		int shx = (int)(3.0 * p + 0.5);
+		int shy = (int)(4.0 * p + 0.5);
 		int selected = (state->selected_slot == i);
 
-		ring_slot_center(i, &sx, &sy);
+		if (half < 1)
+			continue;
 
 		setfillcolor(RGB(10, 11, 15));
-		solidrectangle(sx - half + 3, sy - half + 4, sx + half + 3, sy + half + 4);
+		solidrectangle(sx - half + shx, sy - half + shy, sx + half + shx, sy + half + shy);
 
 		setfillcolor(selected ? RGB(40, 74, 96) : RGB(28, 31, 40));
 		solidrectangle(sx - half, sy - half, sx + half, sy + half);
@@ -1079,13 +1094,23 @@ static void draw_backpack_ring(const GameState *state)
 		rectangle(sx - half, sy - half, sx + half, sy + half);
 
 		if (state->backpack[i] != ITEM_NONE) {
-			draw_item_icon(sx, sy, state->backpack[i], 14);
+			int ir = (int)(14.0 * p + 0.5);
+
+			if (ir >= 2)
+				draw_item_icon(sx, sy, state->backpack[i], ir);
 		} else {
-			setlinecolor(RGB(62, 68, 84));
-			setlinestyle(PS_SOLID, 1);
-			circle(sx, sy, 5);
+			int dot = (int)(5.0 * p + 0.5);
+
+			if (dot >= 1) {
+				setlinecolor(RGB(62, 68, 84));
+				setlinestyle(PS_SOLID, 1);
+				circle(sx, sy, dot);
+			}
 		}
 	}
+
+	if (!state->backpack_open)
+		return;
 
 	ui_font(18, FW_NORMAL);
 	tw = textwidth(tip);
@@ -2416,9 +2441,10 @@ void render_frame(const GameState *state)
 	if (state->phase == PHASE_PLAYING) {
 		if (state->portal_targeting) {
 			draw_portal_overlay(state);
-		} else if (state->backpack_open) {
+		} else if (state->backpack_open || ring_anim_closing_active(state)) {
 			draw_backpack_ring(state);
-			draw_tooltip(state);
+			if (state->backpack_open)
+				draw_tooltip(state);
 		}
 	}
 
