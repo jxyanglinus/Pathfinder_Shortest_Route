@@ -1821,6 +1821,72 @@ static void draw_prompt(const GameState *state)
 	outtextxy(bx + 10, by + 5, text);
 }
 
+/* 背包内有道具时，屏幕底部居中提示按住 Tab 呼出背包 */
+#define TAB_HINT_BOTTOM 24
+
+static int backpack_has_item(const GameState *state)
+{
+	int i;
+
+	for (i = 0; i < BACKPACK_SLOTS; i++) {
+		if (state->backpack[i] != ITEM_NONE)
+			return 1;
+	}
+	return 0;
+}
+
+static void draw_tab_hint(const GameState *state)
+{
+	const char *pre = "按住";
+	const char *key = "Tab";
+	const char *post = "打开背包";
+	int pre_w, pre_h, key_w, key_h, post_w, post_h;
+	int key_box_w, key_box_h;
+	int box_w, box_h, bx, by;
+	int x, cy;
+
+	if (!backpack_has_item(state))
+		return;
+	if (state->backpack_open || state->portal_targeting ||
+		state->gray_trans != GRAY_TRANS_NONE || ring_anim_closing_active(state))
+		return;
+
+	ui_font(18, FW_BOLD);
+	pre_w = textwidth(pre);
+	pre_h = textheight(pre);
+	key_w = textwidth(key);
+	key_h = textheight(key);
+	post_w = textwidth(post);
+	post_h = textheight(post);
+
+	key_box_w = key_w + 14;
+	key_box_h = key_h + 6;
+	box_w = pre_w + 8 + key_box_w + 8 + post_w + 28;
+	box_h = (key_box_h > pre_h ? key_box_h : pre_h) + 16;
+	if (box_h < post_h + 16)
+		box_h = post_h + 16;
+	bx = WIN_W / 2 - box_w / 2;
+	by = WIN_H - TAB_HINT_BOTTOM - box_h;
+
+	draw_round_box(bx, by, bx + box_w - 1, by + box_h - 1, 8,
+		COL_UI_BG, COL_UI_BORDER);
+
+	cy = by + box_h / 2;
+	x = bx + 14;
+	settextcolor(COL_TEXT_DIM);
+	outtextxy(x, cy - pre_h / 2, pre);
+	x += pre_w + 8;
+
+	draw_round_box(x, cy - key_box_h / 2, x + key_box_w - 1,
+		cy - key_box_h / 2 + key_box_h - 1, 6, RGB(36, 48, 66), COL_ACCENT);
+	settextcolor(COL_ACCENT);
+	outtextxy(x + (key_box_w - key_w) / 2, cy - key_h / 2, key);
+	x += key_box_w + 8;
+
+	settextcolor(COL_TEXT);
+	outtextxy(x, cy - post_h / 2, post);
+}
+
 /* 传送门选点状态：高亮 5x5 内合法落点与当前悬停格 */
 static void draw_portal_overlay(const GameState *state)
 {
@@ -4003,8 +4069,10 @@ void render_frame(const GameState *state)
 	draw_magnet_coins(state);
 	if (!portal_active)
 		draw_player(state);
-	if (state->phase == PHASE_PLAYING && !portal_active)
+	if (state->phase == PHASE_PLAYING && !portal_active) {
 		draw_prompt(state);
+		draw_tab_hint(state);
+	}
 	draw_hud(state);
 	if (state->phase == PHASE_PLAYING)
 		draw_play_menu_button(state);
