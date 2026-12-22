@@ -2748,17 +2748,25 @@ static void draw_sprite_static(int x0, int y0, const char *const *sprite, int mi
 		}
 }
 
-/* ===== 开屏像素遗迹插画：300×200 逻辑像素（4px 一格），启动时生成一次并缓存 ===== */
+/* ===== 开屏像素遗迹插画：320×180 逻辑像素（4px 一格），启动时生成一次并缓存 ===== */
 #define SPLASH_LW          (WIN_W / TILE_PX)
 #define SPLASH_LH          (WIN_H / TILE_PX)
-#define SPLASH_ARCH_CX     150
+#define SPLASH_ARCH_CX     (SPLASH_LW / 2)
 #define SPLASH_ARCH_SPRING 70
 #define SPLASH_ARCH_OUT_RX 96
 #define SPLASH_ARCH_OUT_RY 60
 #define SPLASH_ARCH_IN_RX  80
 #define SPLASH_ARCH_IN_RY  44
-#define SPLASH_FLOOR_Y     118
+#define SPLASH_FLOOR_Y     110
 #define SPLASH_GLOW_MAX    96
+
+/* 开屏场景装饰的逻辑坐标（金币、传送门、吸铁石），静态背景与动态层共用 */
+#define SPLASH_COIN_LX     46
+#define SPLASH_COIN_LY     84
+#define SPLASH_PORTAL_LX   274
+#define SPLASH_PORTAL_LY   84
+#define SPLASH_MAGNET_LX   274
+#define SPLASH_MAGNET_LY   134
 
 static IMAGE *s_splash_bg = NULL;
 static int s_splash_glow_n = 0;
@@ -2838,7 +2846,8 @@ static void splash_build_wall(void)
 			int x0 = bx + 1;
 			int bw = brick_w - 1;
 			unsigned int h = tile_hash(bx / brick_w, row, 313);
-			double edge = fabs((double)(x0 + bw / 2) - 150.0) / 150.0;
+			double edge = fabs((double)(x0 + bw / 2) - (double)SPLASH_ARCH_CX) /
+				(double)SPLASH_ARCH_CX;
 			double dark = 0.24 + 0.44 * edge + 0.20 * (1.0 - (double)y0 / SPLASH_FLOOR_Y);
 			COLORREF base = mix_color(COL_WALL_TOP, COL_WALL_TOP_LO,
 				0.35 + 0.12 * (double)(h % 4));
@@ -2855,13 +2864,14 @@ static void splash_build_wall(void)
 	}
 
 	/* 墙脚基座带：一条受光棱线与下方暗影，衔接石砖地面 */
-	for (ly = 110; ly < SPLASH_FLOOR_Y; ly++) {
-		COLORREF base = (ly == 110) ? RGB(56, 68, 74) : RGB(40, 50, 58);
+	for (ly = SPLASH_FLOOR_Y - 8; ly < SPLASH_FLOOR_Y; ly++) {
+		COLORREF base = (ly == SPLASH_FLOOR_Y - 8) ?
+			RGB(56, 68, 74) : RGB(40, 50, 58);
 
 		bg_px(0, ly, SPLASH_LW, 1, base);
 	}
-	bg_px(0, 111, SPLASH_LW, 1, RGB(26, 33, 40));
-	bg_px(0, 117, SPLASH_LW, 1, RGB(16, 21, 27));
+	bg_px(0, SPLASH_FLOOR_Y - 7, SPLASH_LW, 1, RGB(26, 33, 40));
+	bg_px(0, SPLASH_FLOOR_Y - 1, SPLASH_LW, 1, RGB(16, 21, 27));
 }
 
 /* 遗迹拱门：深色石室背景、楔形券石拱券、石柱、拱心石符文、苔藓与垂挂藤蔓 */
@@ -3061,7 +3071,7 @@ static void splash_build_floor(void)
 {
 	int y = SPLASH_FLOOR_Y;
 	int row = 0;
-	int row_h[6] = { 11, 13, 14, 15, 15, 14 };
+	int row_h[6] = { 10, 11, 12, 12, 13, 12 };
 
 	while (y < SPLASH_LH && row < 6) {
 		int rh = row_h[row];
@@ -3075,7 +3085,8 @@ static void splash_build_floor(void)
 			int w = 20 + (int)(h % 9);
 			int x0 = bx + 1;
 			int sw = w - 1;
-			double edge = fabs((double)(bx + w / 2) - 150.0) / 150.0;
+			double edge = fabs((double)(bx + w / 2) - (double)SPLASH_ARCH_CX) /
+				(double)SPLASH_ARCH_CX;
 			double depth = (double)(y - SPLASH_FLOOR_Y) /
 				(double)(SPLASH_LH - SPLASH_FLOOR_Y);
 			double dark = 0.10 + 0.40 * edge + 0.26 * depth;
@@ -3274,19 +3285,19 @@ static void ensure_splash_bg(void)
 
 	/* 装饰：主角、吸铁石阴影、金币与传送门融入遗迹场景 */
 	setfillcolor(COL_GROUND_SHADOW);
-	solidellipse(160, 642, 260, 660);
-	draw_sprite_static(110, 540, SPRITE_FRONT, 0);
+	solidellipse(140, 604, 220, 620);
+	draw_sprite_static(130, 505, SPRITE_FRONT, 0);
 	setfillcolor(COL_GROUND_SHADOW);
-	solidellipse(940, 646, 1040, 664);
+	solidellipse(1046, 582, 1146, 600);
 
-	bg_draw_coin(52, 82, 11);
-	bg_draw_portal(247, 82, 12);
-	bg_draw_magnet(247, 150, 11);
+	bg_draw_coin(SPLASH_COIN_LX, SPLASH_COIN_LY, 11);
+	bg_draw_portal(SPLASH_PORTAL_LX, SPLASH_PORTAL_LY, 12);
+	bg_draw_magnet(SPLASH_MAGNET_LX, SPLASH_MAGNET_LY, 11);
 
-	bg_glow_add(47, 86);
-	bg_glow_add(57, 77);
-	bg_glow_add(242, 87);
-	bg_glow_add(252, 77);
+	bg_glow_add(SPLASH_COIN_LX - 5, SPLASH_COIN_LY + 4);
+	bg_glow_add(SPLASH_COIN_LX + 5, SPLASH_COIN_LY - 5);
+	bg_glow_add(SPLASH_PORTAL_LX - 5, SPLASH_PORTAL_LY + 5);
+	bg_glow_add(SPLASH_PORTAL_LX + 5, SPLASH_PORTAL_LY - 5);
 
 	SetWorkingImage(NULL);
 }
@@ -3336,8 +3347,8 @@ static void draw_splash_motion(unsigned long now)
 
 	for (i = 0; i < 4; i++) {
 		double ang = sec * 0.9 + i * COIN_PI / 2.0;
-		int gx = 247 * TILE_PX + (int)(cos(ang) * 42.0);
-		int gy = 82 * TILE_PX + (int)(sin(ang) * 42.0);
+		int gx = SPLASH_PORTAL_LX * TILE_PX + (int)(cos(ang) * 42.0);
+		int gy = SPLASH_PORTAL_LY * TILE_PX + (int)(sin(ang) * 42.0);
 
 		gx = gx / TILE_PX * TILE_PX;
 		gy = gy / TILE_PX * TILE_PX;
@@ -3349,8 +3360,8 @@ static void draw_splash_motion(unsigned long now)
 		double tw = 0.5 + 0.5 * sin(sec * 2.4);
 
 		if (tw > 0.55) {
-			int gx = 52 * TILE_PX - 32;
-			int gy = 82 * TILE_PX - 32;
+			int gx = SPLASH_COIN_LX * TILE_PX - 32;
+			int gy = SPLASH_COIN_LY * TILE_PX - 32;
 
 			setfillcolor(mix_color(COL_COIN, RGB(255, 255, 255), 0.4 + 0.5 * tw));
 			solidrectangle(gx, gy, gx + 7, gy + 7);
@@ -3368,7 +3379,7 @@ static void splash_button_rect(int index, int *x, int *y, int *w, int *h)
 	*w = SPLASH_BTN_W;
 	*h = SPLASH_BTN_H;
 	*x = (WIN_W - SPLASH_BTN_W) / 2;
-	*y = 466 + index * (SPLASH_BTN_H + SPLASH_BTN_GAP);
+	*y = 444 + index * (SPLASH_BTN_H + SPLASH_BTN_GAP);
 }
 
 int splash_hit_button(int mx, int my)
@@ -3399,27 +3410,27 @@ static void draw_splash(const GameState *state)
 	/* 主标题：像素硬阴影 + 亮色文字，叠在拱门深色石室前 */
 	ui_font(72, FW_BOLD);
 	settextcolor(RGB(8, 12, 18));
-	text_center(cx + 4, 154, "探路者：最短路径");
+	text_center(cx + 4, 110, "探路者：最短路径");
 	settextcolor(COL_TITLE);
-	text_center(cx, 150, "探路者：最短路径");
+	text_center(cx, 106, "探路者：最短路径");
 
 	/* 像素强调条：中段亮青、两端阶梯收窄并点缀苔藓绿像素 */
 	setfillcolor(COL_ACCENT);
-	solidrectangle(cx - 132, 248, cx + 132, 251);
+	solidrectangle(cx - 132, 204, cx + 132, 207);
 	setfillcolor(RGB(150, 232, 255));
-	solidrectangle(cx - 116, 248, cx + 116, 251);
+	solidrectangle(cx - 116, 204, cx + 116, 207);
 	setfillcolor(COL_ACCENT);
-	solidrectangle(cx - 144, 252, cx - 132, 255);
-	solidrectangle(cx + 133, 252, cx + 144, 255);
+	solidrectangle(cx - 144, 208, cx - 132, 211);
+	solidrectangle(cx + 133, 208, cx + 144, 211);
 	setfillcolor(COL_MOSS_GLOW);
-	solidrectangle(cx - 156, 252, cx - 148, 255);
-	solidrectangle(cx + 149, 252, cx + 156, 255);
+	solidrectangle(cx - 156, 208, cx - 148, 211);
+	solidrectangle(cx + 149, 208, cx + 156, 211);
 
 	ui_font(24, FW_NORMAL);
 	settextcolor(RGB(8, 12, 18));
-	text_center(cx + 2, 278, "收集金币与道具，找到通往终点的最短路径");
+	text_center(cx + 2, 234, "收集金币与道具，找到通往终点的最短路径");
 	settextcolor(RGB(168, 180, 200));
-	text_center(cx, 276, "收集金币与道具，找到通往终点的最短路径");
+	text_center(cx, 232, "收集金币与道具，找到通往终点的最短路径");
 
 	for (i = 0; i < 2; i++) {
 		splash_button_rect(i, &btn_x, &btn_y, &btn_w, &btn_h);
@@ -3429,14 +3440,15 @@ static void draw_splash(const GameState *state)
 	}
 }
 
-/* 关卡选择布局：4 列 × 3 行紧凑卡片视口，超出后垂直滚动；底部固定返回按钮 */
+/* 关卡选择布局：4 列 × 2 行紧凑卡片视口，超出后垂直滚动；底部固定返回按钮 */
 #define LEVEL_CARD_W     250
 #define LEVEL_CARD_H     168
 #define LEVEL_CARD_GAP_X 20
 #define LEVEL_CARD_GAP_Y 18
-#define LEVEL_VIEW_TOP   136
+#define LEVEL_VIEW_TOP   120
 #define LEVEL_SCROLL_W   12
-#define LEVEL_SCROLL_X   (WIN_W - 52)
+#define LEVEL_SCROLL_X   (WIN_W / 2 + (LEVEL_CARD_COLS * LEVEL_CARD_W + \
+	(LEVEL_CARD_COLS - 1) * LEVEL_CARD_GAP_X) / 2 + 18)
 
 typedef struct {
 	int x;
@@ -3759,16 +3771,16 @@ static void draw_level_select(const GameState *state)
 
 	ui_font(44, FW_BOLD);
 	settextcolor(RGB(8, 12, 18));
-	text_center(WIN_W / 2 + 3, 41, "选择关卡");
+	text_center(WIN_W / 2 + 3, 27, "选择关卡");
 	settextcolor(COL_TITLE);
-	text_center(WIN_W / 2, 38, "选择关卡");
+	text_center(WIN_W / 2, 24, "选择关卡");
 
 	snprintf(buf, sizeof(buf), "已通关 %d / %d", cleared, state->level_count);
 	ui_font(22, FW_NORMAL);
 	settextcolor(RGB(8, 12, 18));
-	text_center(WIN_W / 2 + 2, 102, buf);
+	text_center(WIN_W / 2 + 2, 86, buf);
 	settextcolor(RGB(168, 180, 200));
-	text_center(WIN_W / 2, 100, buf);
+	text_center(WIN_W / 2, 84, buf);
 
 	start = state->select_scroll_row * LEVEL_CARD_COLS;
 	end = start + LEVEL_VISIBLE_ROWS * LEVEL_CARD_COLS;
@@ -3804,7 +3816,7 @@ static void draw_level_select(const GameState *state)
 			state->level_count);
 		ui_font(18, FW_NORMAL);
 		settextcolor(COL_TEXT_DIM);
-		text_center(WIN_W / 2, WIN_H - 110, buf);
+		text_center(WIN_W / 2, LEVEL_VIEW_TOP + level_view_h() + 18, buf);
 	}
 
 	level_back_rect(&bx, &by, &bw, &bh);

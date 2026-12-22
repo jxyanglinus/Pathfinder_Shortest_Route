@@ -10,8 +10,8 @@
 #define MAP_MAX_COLS 64
 #define MAP_MAX_ROWS 64
 #define CELL_SIZE    100
-#define WIN_W        1200
-#define WIN_H        800
+#define WIN_W        1280
+#define WIN_H        720
 
 /* 单格移动过渡：角色滑动时长、镜头缓动时间常数与最大滞后距离 */
 #define MOVE_ANIM_MS      160
@@ -33,7 +33,7 @@
 
 /* 黑白同心圆过渡：圆心为屏幕中心（角色最中心），从中心扩散到覆盖窗口四角，收起时收缩回中心 */
 #define GRAY_RING_RADIUS 0.0
-#define GRAY_MAX_RADIUS  722.0
+#define GRAY_MAX_RADIUS  735.0
 #define GRAY_OPEN_MS     750
 #define GRAY_CLOSE_MS    500
 
@@ -68,10 +68,10 @@
 #define ITEM_MAGNET    2
 #define ITEM_LAMP      3
 
-/* 关卡清单上限与关卡选择网格布局：4 列 × 3 行可见，超出后垂直滚动 */
+/* 关卡清单上限与关卡选择网格布局：4 列 × 2 行可见，超出后垂直滚动 */
 #define LEVEL_MAX          256
 #define LEVEL_CARD_COLS    4
-#define LEVEL_VISIBLE_ROWS 3
+#define LEVEL_VISIBLE_ROWS 2
 
 /* 地图加载结果 */
 typedef enum {
