@@ -1,4 +1,5 @@
 #include <raylib.h>
+#include <stdio.h>
 #include <string.h>
 
 #include "game.h"
@@ -18,6 +19,23 @@ static void handle_window_shortcuts(void)
 		platform_toggle_fullscreen(GetWindowHandle());
 }
 
+static void load_window_icon(void)
+{
+	char path[1024];
+	const char *dir = GetApplicationDirectory();
+	Image icon;
+
+	if (dir == NULL)
+		return;
+	snprintf(path, sizeof(path), "%sapp_icon.png", dir);
+	path[sizeof(path) - 1] = '\0';
+	icon = LoadImage(path);
+	if (icon.data != NULL) {
+		SetWindowIcon(icon);
+		UnloadImage(icon);
+	}
+}
+
 int main(void)
 {
 	GameState state;
@@ -31,7 +49,8 @@ int main(void)
 	SetWindowMinSize(640, 360);
 	/* 关闭 raylib 默认的 Esc 退出行为，Esc 留给局内菜单与传送取消 */
 	SetExitKey(KEY_NULL);
-	SetTargetFPS(0);
+	SetTargetFPS(60);
+	load_window_icon();
 
 	platform_init_window_integration(GetWindowHandle());
 	render_init();
@@ -50,34 +69,13 @@ int main(void)
 		state.fatal_from_select = 0;
 	}
 
-	/* 以 60 帧为固定节奏并提高系统定时器精度，避免 Sleep 量化造成卡顿 */
-	platform_set_timer_precision(1);
-	{
-		long long freq = platform_hires_freq();
-		long long next = platform_hires_ticks();
-		long long now;
-
-		while (!WindowShouldClose() && !state.quit) {
-			handle_window_shortcuts();
-			input_handle(&state);
-			render_frame(&state);
-
-			next += freq / 60;
-			now = platform_hires_ticks();
-			if (now < next) {
-				double remain_ms = (double)(next - now) * 1000.0 / (double)freq;
-
-				if (remain_ms >= 1.0)
-					platform_sleep_ms((int)remain_ms);
-				/* 补齐最后不足 1ms 的等待，保持帧间隔稳定 */
-				while (platform_hires_ticks() < next) {
-				}
-			} else {
-				next = now;
-			}
-		}
+	/* 由 raylib 的 SetTargetFPS/EndDrawing 统一控制约 60 帧节拍 */
+	while (!WindowShouldClose() && !state.quit) {
+		handle_window_shortcuts();
+		input_handle(&state);
+		render_frame(&state);
 	}
-	platform_set_timer_precision(0);
+	render_shutdown();
 	CloseWindow();
 	return 0;
 }

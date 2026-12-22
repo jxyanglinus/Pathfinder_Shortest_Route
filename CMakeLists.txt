@@ -17,6 +17,7 @@ set(PROJECT_SRC
 	src/render.cpp
 	src/input.cpp
 	src/platform.cpp
+	src/timebase.cpp
 	resources/app.rc
 )
 
@@ -47,6 +48,14 @@ target_link_libraries(Pathfinder PRIVATE
 
 # 桌面图形程序，不弹出控制台窗口
 target_link_options(Pathfinder PRIVATE -mwindows)
+
+# 窗口图标同步到可执行文件旁，供 raylib SetWindowIcon 加载
+add_custom_command(TARGET Pathfinder POST_BUILD
+	COMMAND ${CMAKE_COMMAND} -E copy_if_different
+		${CMAKE_CURRENT_SOURCE_DIR}/resources/app_icon.png
+		$<TARGET_FILE_DIR:Pathfinder>/app_icon.png
+	COMMENT "同步窗口图标到构建输出目录"
+)
 
 # 每次构建都把地图资源同步到可执行文件旁边的 maps 目录
 add_custom_target(SyncMaps ALL

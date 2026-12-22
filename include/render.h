@@ -6,6 +6,9 @@
 /* 初始化渲染所需的离屏画布与预生成贴图，必须在首帧绘制前调用 */
 void render_init(void);
 
+/* 释放渲染资源与字体缓存，在退出主循环后调用 */
+void render_shutdown(void);
+
 /* 绘制一帧完整画面，按当前界面与阶段决定内容 */
 void render_frame(const GameState *state);
 

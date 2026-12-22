@@ -1,6 +1,6 @@
 # Raylib 现代化优化方向 Spec
 
-> 状态：规划文档，仅记录未来优化方向，尚未实施。
+> 状态：已按本表实施大部分优化项，详见第 5 节“当前实现状态”；M3 与 M2/M9 的部分细项按风险与资源条件保留兜底。
 > 基线：Raylib 迁移与窗口缩放完成后（`feat/raylib-migration` 分支，提交 `3c132a0` 之后）。
 > 目标：清理从 EasyX 时代遗留下来的绘制、窗口、输入、计时与文件访问方式，改用 raylib 5.5 原生且更现代的接口，同时保持现有画面、交互与固定 1280×720 逻辑视口行为不变。
 
@@ -20,7 +20,7 @@
 
 - 灰度同心圆去色已经是 raylib 全屏 `RenderTexture2D` + GLSL 着色器实现，只需保持与后续优化兼容。
 - 像素风视觉本身、1280×720 固定逻辑视口、等比缩放与黑边、鼠标反算逻辑坐标、最小 640×360、F11/Alt+Enter 全屏等已确认行为必须保持不变。
-- 玩法世界坐标目前仍以 `s_cam_x/s_cam_y` 手写屏幕偏移（见 M12）。raylib 的 `Camera2D`/`BeginMode2D`/`GetWorldToScreen2D`/`GetScreenToWorld2D` 世界坐标系统确实适合统一这套逻辑，但涉及画层拆分、迷雾与叠加层坐标，范围较大，单独列为 M12 候选，不与其他清理项捆绑。
+- 玩法世界坐标已按 M12 迁移为 `Camera2D` + `BeginMode2D/EndMode2D` + `GetWorldToScreen2D/GetScreenToWorld2D`，`s_cam_x/s_cam_y` 已移除；HUD、迷雾、圆环背包、结算与暂停等仍保持在固定逻辑屏幕空间。
 
 ## 2. 优化方向总表
 
@@ -58,3 +58,20 @@
 - 主循环稳定约 60 帧/秒，暂停冻结与恢复补偿不跳变；迷雾关不出现明显掉帧。
 - 保持 `CMAKE_CXX_STANDARD 11` 与 UTF-8 源码；不要重新引入 `<raylib.h>` 与 `<windows.h>` 同编译单元冲突；不新增 raylib 之外的第三方依赖（字体资源除外，需确认授权）。
 - 每次行为或界面变更同步更新 `README.md`、`AGENTS.md` 与 `dev-details/project_description.md` 的对应说明。
+
+## 5. 当前实现状态
+
+| 编号 | 状态 | 说明 |
+| --- | --- | --- |
+| M1 | 已完成 | 移除 `COLORREF/RGB/GetRValue` 体系，统一使用 raylib `Color`、`ColorLerp` 与 `COL_RGB` 常量 |
+| M2 | 部分完成 | 颜色改为显式 raylib `Color`；粗线圆改用 `DrawRing`；椭圆粗线与椭圆弧因 raylib 缺少直接原语保留采样/分层辅助，`gfx_set_*` 保留为像素风薄封装 |
+| M3 | 保留兜底 | 未找到可随项目分发且保持像素风的中文开源字体资源，暂保留 GDI 字形烘焙 + raylib 图集着色；后续引入合规字体后再替换为 `LoadFontEx`/`Font` |
+| M4 | 已完成 | 地砖与墙体启动时烘焙为单张 `Texture2D` 图集，开屏背景缓存为 `Texture2D` |
+| M5 | 已完成 | 角色正/背/侧面、眨眼、耳朵、尾巴变体预烘焙为精灵纹理，正常游玩用 `DrawTexturePro` 绘制；传送过场保留逐像素门底裁剪 |
+| M6 | 已完成 | 迷雾主路径改为 GLSL 片元着色器按 4×4 像素块与 Bayer 抖动合成；保留 CPU 路径作为着色器失败兜底 |
+| M7 | 已完成 | 按键边沿改用 raylib `IsKeyPressed`，移除自维护 `s_key_prev` 与菜单按键同步轮询，保留前台与 Alt 抑制判断 |
+| M8 | 已完成 | 主循环改由 `SetTargetFPS(60)`/`EndDrawing` 控制，`platform_now_ms` 改基于 `GetTime()`；`winmm` 仅作为 raylib 内部依赖保留链接 |
+| M9 | 部分完成 | 窗口图标改用 `load_window_icon` + `SetWindowIcon`；全屏保留已验证的 Win32 无边框实现，未切换 raylib `ToggleBorderlessWindowed` |
+| M10 | 已完成 | `map.cpp` 移除 `<windows.h>`，改用 `GetApplicationDirectory`、`LoadFileData`、`SaveFileText` |
+| M11 | 已完成 | 新增 `render_shutdown` 释放字体、精灵、图集、背景、迷雾、着色器与离屏画布资源 |
+| M12 | 已完成 | 玩法世界空间改用独立 `Camera2D`（整数 target 保持像素对齐），世界层以 `BeginMode2D/EndMode2D` 按世界坐标绘制；鼠标选点用 `GetScreenToWorld2D`，迷雾等屏幕叠加层用 `GetWorldToScreen2D` |

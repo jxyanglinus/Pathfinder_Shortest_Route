@@ -105,7 +105,7 @@ Pathfinder_Shortest_Route/
 ├── dev-details/          项目文档（project_description.md 为完整规格，archive/ 为历史存档）
 ├── include/              头文件
 ├── src/                  源代码
-├── resources/            应用图标资源（app.ico 与 app.rc）
+├── resources/            应用图标资源（app.ico、app.rc 与 raylib 窗口图标 app_icon.png）
 ├── maps/                 地图资源（levels.txt 与 levels/）
 └── build/                构建输出（不纳入版本控制）
 ```

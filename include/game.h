@@ -1,6 +1,7 @@
 #ifndef GAME_H
 #define GAME_H
 
+#include <raylib.h>
 #include "platform.h"
 #include <math.h>
 
@@ -384,15 +385,28 @@ static void player_render_center(const GameState *state, unsigned long now,
 	*wy = to_y;
 }
 
-/* 镜头偏移：镜头中心（缓动跟随玩家渲染位置）对齐窗口中心，地图世界坐标加偏移即屏幕坐标 */
-static int camera_offset_x(const GameState *state)
+/* 玩法世界相机：target 为镜头中心世界坐标，offset 为固定逻辑视口中心，zoom=1 保持像素对齐；
+   世界坐标经 GetWorldToScreen2D 转换为逻辑屏幕坐标，鼠标逻辑坐标经 GetScreenToWorld2D 反算世界坐标 */
+static Camera2D game_world_camera(const GameState *state)
 {
-	return WIN_W / 2 - (int)(state->cam_x + 0.5);
+	Camera2D cam;
+
+	cam.target = (Vector2){ (float)(int)(state->cam_x + 0.5),
+		(float)(int)(state->cam_y + 0.5) };
+	cam.offset = (Vector2){ (float)WIN_W * 0.5f, (float)WIN_H * 0.5f };
+	cam.rotation = 0.0f;
+	cam.zoom = 1.0f;
+	return cam;
 }
 
-static int camera_offset_y(const GameState *state)
+static Vector2 world_to_logical_screen(const GameState *state, double wx, double wy)
 {
-	return WIN_H / 2 - (int)(state->cam_y + 0.5);
+	return GetWorldToScreen2D((Vector2){ (float)wx, (float)wy }, game_world_camera(state));
+}
+
+static Vector2 logical_screen_to_world(const GameState *state, int sx, int sy)
+{
+	return GetScreenToWorld2D((Vector2){ (float)sx, (float)sy }, game_world_camera(state));
 }
 
 /* 当前过渡半径：打开时从起始半径缓出到全屏，收起时从起始半径平滑收缩回角色中心 */

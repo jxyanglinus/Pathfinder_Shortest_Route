@@ -7,7 +7,7 @@
 #include "render.h"
 #include "platform.h"
 
-/* 鼠标交互事件：由 raylib 每帧输入状态转换为与旧消息循环等价的离散事件 */
+/* 鼠标交互事件：由 raylib 每帧输入轮询转换为 UI 可消费的离散事件 */
 typedef enum {
 	UI_MOUSE_MOVE = 0,
 	UI_MOUSE_LBUTTON_DOWN,
@@ -28,9 +28,6 @@ typedef struct {
 static int s_mouse_prev_x = -100000;
 static int s_mouse_prev_y = -100000;
 
-/* 记录上一帧各键是否按下，用于在轮询中检测“刚按下”的边沿 */
-static unsigned char s_key_prev[512];
-
 /* 记录鼠标左键按下时命中的按钮，用于抬起时判断是否仍在同一按钮上 */
 static int s_mouse_pressed = -1;
 
@@ -50,25 +47,10 @@ static int s_tab_locked = 0;
 
 static int poll_key_edge(int key, int foreground)
 {
-	int raw = IsKeyDown(key);
 	int alt_down = (key == KEY_ENTER) &&
 		(IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT));
-	int edge = raw && !s_key_prev[key] && foreground && !alt_down;
 
-	s_key_prev[key] = (unsigned char)(raw ? 1 : 0);
-	return edge;
-}
-
-/* 菜单界面轮询游玩按键只为更新按下状态，避免切回游玩时残留边沿触发移动或拾取 */
-static void poll_play_keys_inactive(int foreground)
-{
-	static const int keys[9] = {
-		KEY_W, KEY_UP, KEY_S, KEY_DOWN, KEY_A, KEY_LEFT, KEY_D, KEY_RIGHT, KEY_F
-	};
-	int i;
-
-	for (i = 0; i < 9; i++)
-		poll_key_edge(keys[i], foreground);
+	return foreground && !alt_down && IsKeyPressed(key);
 }
 
 static void get_mouse_pos(int *mx, int *my)
@@ -1139,8 +1121,9 @@ static void handle_play_mouse(GameState *state, const UiMouseEvent *msg)
 	}
 
 	if (state->portal_targeting) {
-		int map_x = msg->x - camera_offset_x(state);
-		int map_y = msg->y - camera_offset_y(state);
+		Vector2 world = logical_screen_to_world(state, msg->x, msg->y);
+		int map_x = (int)floorf(world.x);
+		int map_y = (int)floorf(world.y);
 		int in_map = (map_x >= 0 && map_x < map_pixel_w(&state->map) &&
 			map_y >= 0 && map_y < map_pixel_h(&state->map));
 		int c = in_map ? map_x / CELL_SIZE : -1;
@@ -1216,7 +1199,7 @@ static void handle_splash_keys(GameState *state, int foreground)
 	int enter = poll_key_edge(KEY_ENTER, foreground);
 
 	(void)poll_key_edge(KEY_ESCAPE, foreground);
-	poll_play_keys_inactive(foreground);
+	/* 菜单界面下无需额外同步游玩按键状态，raylib 按键边沿按帧自然失效 */
 
 	if (up || down)
 		state->splash_choice = (state->splash_choice == SPLASH_START) ? SPLASH_EXIT : SPLASH_START;
@@ -1244,7 +1227,7 @@ static void handle_select_keys(GameState *state, int foreground)
 	int n = state->level_count;
 	int i;
 
-	poll_play_keys_inactive(foreground);
+	/* 菜单界面下无需额外同步游玩按键状态，raylib 按键边沿按帧自然失效 */
 
 	if (esc) {
 		go_splash(state);
@@ -1327,7 +1310,7 @@ static void handle_pause_keys(GameState *state, int foreground)
 	int enter = poll_key_edge(KEY_ENTER, foreground);
 	int esc = poll_key_edge(KEY_ESCAPE, foreground);
 
-	poll_play_keys_inactive(foreground);
+	/* 菜单界面下无需额外同步游玩按键状态，raylib 按键边沿按帧自然失效 */
 
 	if (up && state->pause_choice > 0)
 		state->pause_choice--;
@@ -1351,7 +1334,7 @@ static void handle_cleared_keys(GameState *state, int foreground)
 
 	/* 结算框不响应 Esc 关闭，仅轮询以保持按键状态同步 */
 	(void)poll_key_edge(KEY_ESCAPE, foreground);
-	poll_play_keys_inactive(foreground);
+	/* 菜单界面下无需额外同步游玩按键状态，raylib 按键边沿按帧自然失效 */
 
 	if (left)
 		move_cleared_choice(state, -1, 0);
@@ -1412,7 +1395,7 @@ void input_handle(GameState *state)
 		}
 	}
 
-	/* 每帧从 raylib 输入状态转换出等价鼠标事件：移动、左/右键按下抬起与滚轮 */
+	/* 每帧从 raylib 输入轮询转换为 UI 鼠标事件：移动、左/右键按下抬起与滚轮 */
 	get_mouse_pos(&mx, &my);
 	if (mx != s_mouse_prev_x || my != s_mouse_prev_y) {
 		ev.type = UI_MOUSE_MOVE;
@@ -1474,7 +1457,7 @@ void input_handle(GameState *state)
 
 		/* 传送过场期间锁定全部游玩交互，仅同步按键状态 */
 		if (state->portal_anim != PORTAL_ANIM_NONE) {
-			poll_play_keys_inactive(foreground);
+			/* 菜单界面下无需额外同步游玩按键状态，raylib 按键边沿按帧自然失效 */
 			(void)poll_key_edge(KEY_ESCAPE, foreground);
 			if (!tab_down)
 				s_tab_locked = 0;
@@ -1541,8 +1524,9 @@ void input_handle(GameState *state)
 		get_mouse_pos(&mx, &my);
 
 		if (state->portal_targeting) {
-			int map_x = mx - camera_offset_x(state);
-			int map_y = my - camera_offset_y(state);
+			Vector2 world = logical_screen_to_world(state, mx, my);
+			int map_x = (int)floorf(world.x);
+			int map_y = (int)floorf(world.y);
 
 			state->backpack_open = 0;
 			state->selected_slot = -1;

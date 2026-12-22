@@ -1,12 +1,10 @@
 #include <windows.h>
-#include <mmsystem.h>
 #include <imm.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 
 #include "platform.h"
-#include "resource.h"
 
 typedef BOOL(WINAPI *PFN_SET_DPI_AWARE)(void);
 
@@ -45,59 +43,13 @@ void platform_disable_ime(void)
 
 void platform_init_window_integration(void *hwnd)
 {
-	HINSTANCE instance = GetModuleHandleA(NULL);
-	HICON big_icon = (HICON)LoadImageA(instance, MAKEINTRESOURCEA(IDI_APP_ICON),
-		IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON),
-		LR_DEFAULTCOLOR);
-	HICON small_icon = (HICON)LoadImageA(instance, MAKEINTRESOURCEA(IDI_APP_ICON),
-		IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON),
-		LR_DEFAULTCOLOR);
-
-	if (big_icon != NULL)
-		SendMessageA((HWND)hwnd, WM_SETICON, ICON_BIG, (LPARAM)big_icon);
-	if (small_icon != NULL)
-		SendMessageA((HWND)hwnd, WM_SETICON, ICON_SMALL, (LPARAM)small_icon);
+	/* 窗口图标改由 raylib SetWindowIcon 设置，这里只保留输入法上下文处理 */
 	ImmAssociateContext((HWND)hwnd, NULL);
-}
-
-void platform_set_timer_precision(int enable)
-{
-	if (enable)
-		timeBeginPeriod(1);
-	else
-		timeEndPeriod(1);
-}
-
-unsigned long platform_now_ms(void)
-{
-	return (unsigned long)GetTickCount();
 }
 
 int platform_is_foreground(void *hwnd)
 {
 	return GetForegroundWindow() == (HWND)hwnd;
-}
-
-long long platform_hires_freq(void)
-{
-	LARGE_INTEGER freq;
-
-	QueryPerformanceFrequency(&freq);
-	return (long long)freq.QuadPart;
-}
-
-long long platform_hires_ticks(void)
-{
-	LARGE_INTEGER now;
-
-	QueryPerformanceCounter(&now);
-	return (long long)now.QuadPart;
-}
-
-void platform_sleep_ms(int ms)
-{
-	if (ms > 0)
-		Sleep((DWORD)ms);
 }
 
 void platform_toggle_fullscreen(void *hwnd)

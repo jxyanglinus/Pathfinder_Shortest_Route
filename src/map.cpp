@@ -1,61 +1,52 @@
+#include <raylib.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <windows.h>
 
 #include "game.h"
 #include "map.h"
 
 #define MAX_LINES    MAP_MAX_ROWS
 #define MAX_LINE_BUF (MAP_MAX_COLS + 1)
+#define PATH_MAX_LEN 1024
 
 /* 把相对路径拼到可执行文件所在目录下，不依赖当前工作目录 */
 static void build_exe_path(char *buf, int size, const char *relative)
 {
-	char exe[MAX_PATH];
-	char *slash;
+	const char *dir = GetApplicationDirectory();
+	size_t dir_len;
 
-	GetModuleFileNameA(NULL, exe, MAX_PATH);
-	slash = strrchr(exe, '\\');
-	if (slash != NULL)
-		*slash = '\0';
-
-	snprintf(buf, (size_t)size, "%s\\%s", exe, relative);
+	if (dir == NULL)
+		dir = "";
+	dir_len = strlen(dir);
+	if (dir_len > 0 && dir[dir_len - 1] != '/' && dir[dir_len - 1] != '\\')
+		snprintf(buf, (size_t)size, "%s/%s", dir, relative);
+	else
+		snprintf(buf, (size_t)size, "%s%s", dir, relative);
 	buf[size - 1] = '\0';
 }
 
+/* 读取整个文件，通过 raylib 文件接口访问并返回以 NUL 结尾的副本 */
 static char *read_whole_file(const char *path, long *out_size)
 {
-	FILE *fp;
-	long size;
+	int data_size = 0;
+	unsigned char *data = LoadFileData(path, &data_size);
 	char *buf;
-	size_t got;
 
-	fp = fopen(path, "rb");
-	if (fp == NULL)
-		return NULL;
-
-	if (fseek(fp, 0, SEEK_END) != 0) {
-		fclose(fp);
+	if (data == NULL || data_size < 0) {
+		if (data != NULL)
+			UnloadFileData(data);
 		return NULL;
 	}
-	size = ftell(fp);
-	if (size < 0) {
-		fclose(fp);
-		return NULL;
-	}
-	rewind(fp);
-
-	buf = (char *)malloc((size_t)size + 1);
+	buf = (char *)malloc((size_t)data_size + 1);
 	if (buf == NULL) {
-		fclose(fp);
+		UnloadFileData(data);
 		return NULL;
 	}
-
-	got = fread(buf, 1, (size_t)size, fp);
-	fclose(fp);
-	buf[got] = '\0';
-	*out_size = (long)got;
+	memcpy(buf, data, (size_t)data_size);
+	buf[data_size] = '\0';
+	UnloadFileData(data);
+	*out_size = (long)data_size;
 	return buf;
 }
 
@@ -252,8 +243,8 @@ static int is_reachable(char tiles[MAP_MAX_ROWS][MAP_MAX_COLS],
 
 MapStatus map_load(MapData *map, const char *relative_path, MapType map_type)
 {
-	char path[MAX_PATH];
-	char rel[MAX_PATH];
+	char path[PATH_MAX_LEN];
+	char rel[PATH_MAX_LEN];
 	char *buf;
 	long size = 0;
 	char lines[MAX_LINES][MAX_LINE_BUF];
@@ -268,7 +259,7 @@ MapStatus map_load(MapData *map, const char *relative_path, MapType map_type)
 
 	snprintf(rel, sizeof(rel), "maps\\%s", relative_path);
 	rel[sizeof(rel) - 1] = '\0';
-	build_exe_path(path, MAX_PATH, rel);
+	build_exe_path(path, PATH_MAX_LEN, rel);
 	buf = read_whole_file(path, &size);
 	if (buf == NULL)
 		return MAP_ERR_MISSING;
@@ -351,14 +342,14 @@ static char *trim_inplace(char *s)
 
 LevelListStatus levels_load(LevelInfo *levels, int *count)
 {
-	char path[MAX_PATH];
+	char path[PATH_MAX_LEN];
 	char *buf;
 	long size = 0;
 	long i = 0;
 	int n = 0;
 
 	*count = 0;
-	build_exe_path(path, MAX_PATH, "maps\\levels.txt");
+	build_exe_path(path, PATH_MAX_LEN, "maps\\levels.txt");
 	buf = read_whole_file(path, &size);
 	if (buf == NULL)
 		return LEVEL_LIST_ERR_MISSING;
@@ -478,13 +469,13 @@ LevelListStatus levels_load(LevelInfo *levels, int *count)
 
 void save_load(LevelInfo *levels, int count)
 {
-	char path[MAX_PATH];
+	char path[PATH_MAX_LEN];
 	char *buf;
 	long size = 0;
 	long i = 0;
 	int k;
 
-	build_exe_path(path, MAX_PATH, "save.txt");
+	build_exe_path(path, PATH_MAX_LEN, "save.txt");
 	buf = read_whole_file(path, &size);
 	if (buf == NULL)
 		return;
@@ -552,19 +543,27 @@ void save_load(LevelInfo *levels, int count)
 
 void save_write(const LevelInfo *levels, int count)
 {
-	char path[MAX_PATH];
-	FILE *fp;
+	char path[PATH_MAX_LEN];
+	char *out;
+	size_t used = 0;
+	size_t cap;
 	int i;
 
-	build_exe_path(path, MAX_PATH, "save.txt");
-	fp = fopen(path, "wb");
-	if (fp == NULL)
+	build_exe_path(path, PATH_MAX_LEN, "save.txt");
+	cap = (size_t)(count + 1) * 48 + 1;
+	out = (char *)malloc(cap);
+	if (out == NULL)
 		return;
-
+	out[0] = '\0';
 	for (i = 0; i < count; i++) {
-		if (levels[i].cleared)
-			fprintf(fp, "%d %d %d\n",
+		if (levels[i].cleared) {
+			int written = snprintf(out + used, cap - used, "%d %d %d\n",
 				levels[i].id, levels[i].best_steps, levels[i].best_coins);
+
+			if (written > 0)
+				used += (size_t)written;
+		}
 	}
-	fclose(fp);
+	SaveFileText(path, out);
+	free(out);
 }
