@@ -16,7 +16,7 @@ static void handle_window_shortcuts(void)
 		return;
 	alt_down = IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT);
 	if (IsKeyPressed(KEY_F11) || (alt_down && IsKeyPressed(KEY_ENTER)))
-		platform_toggle_fullscreen(GetWindowHandle());
+		ToggleBorderlessWindowed();
 }
 
 static void load_window_icon(void)

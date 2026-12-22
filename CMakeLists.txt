@@ -65,3 +65,12 @@ add_custom_target(SyncMaps ALL
 	COMMENT "同步地图资源到构建输出目录"
 )
 add_dependencies(SyncMaps Pathfinder)
+
+# 每次构建都把字体资源同步到可执行文件旁边的 fonts 目录
+add_custom_target(SyncFonts ALL
+	COMMAND ${CMAKE_COMMAND} -E copy_directory
+		${CMAKE_CURRENT_SOURCE_DIR}/resources/fonts
+		$<TARGET_FILE_DIR:Pathfinder>/fonts
+	COMMENT "同步字体资源到构建输出目录"
+)
+add_dependencies(SyncFonts Pathfinder)

@@ -8,6 +8,7 @@
 #include "render.h"
 #include "sprite.h"
 #include "platform.h"
+#include "font_charset.h"
 
 /* 颜色统一使用 raylib Color，像素配色以 RGB 宏直接声明 */
 #define COL_RGB(r, g, b) ((Color){ (unsigned char)(r), (unsigned char)(g), (unsigned char)(b), 255 })
@@ -156,61 +157,57 @@ static void gfx_present_frame(void)
 	EndMode2D();
 }
 
-static Color s_fill_color = { 0, 0, 0, 255 };
-static Color s_line_color = { 0, 0, 0, 255 };
-static Color s_text_color = { 255, 255, 255, 255 };
-static int s_line_width = 1;
 static int s_text_height = 18;
 static int s_text_weight = FW_NORMAL;
 
-static void gfx_set_fill(Color c) { s_fill_color = c; }
-static void gfx_set_line(Color c) { s_line_color = c; }
-static void gfx_set_text_color(Color c) { s_text_color = c; }
-static void gfx_set_line_width(int w) { s_line_width = (w > 0) ? w : 1; }
+static int gfx_line_width(int w)
+{
+	return (w > 0) ? w : 1;
+}
 
-/* 矩形使用闭区间坐标，与原有像素 UI 布局保持一致 */
-static void gfx_box_fill(int x1, int y1, int x2, int y2)
+/* 矩形使用闭区间坐标，与原有像素 UI 布局保持一致；颜色与线宽由调用方显式传入 */
+static void gfx_box_fill(int x1, int y1, int x2, int y2, Color color)
 {
 	if (x2 < x1 || y2 < y1)
 		return;
-	DrawRectangle(x1, y1, x2 - x1 + 1, y2 - y1 + 1, s_fill_color);
+	DrawRectangle(x1, y1, x2 - x1 + 1, y2 - y1 + 1, color);
 }
 
-static void gfx_box_stroke(int x1, int y1, int x2, int y2)
+static void gfx_box_stroke(int x1, int y1, int x2, int y2, int line_width, Color color)
 {
 	if (x2 < x1 || y2 < y1)
 		return;
 	DrawRectangleLinesEx((Rectangle){ (float)x1, (float)y1,
 		(float)(x2 - x1 + 1), (float)(y2 - y1 + 1) },
-		(float)s_line_width, s_line_color);
+		(float)(line_width > 0 ? line_width : 1), color);
 }
 
-static void gfx_segment(int x1, int y1, int x2, int y2)
+static void gfx_segment(int x1, int y1, int x2, int y2, int line_width, Color color)
 {
-	if (s_line_width <= 1)
-		DrawLine(x1, y1, x2, y2, s_line_color);
+	if (line_width <= 1)
+		DrawLine(x1, y1, x2, y2, color);
 	else
 		DrawLineEx((Vector2){ (float)x1, (float)y1 },
-			(Vector2){ (float)x2, (float)y2 }, (float)s_line_width, s_line_color);
+			(Vector2){ (float)x2, (float)y2 }, (float)line_width, color);
 }
 
-static void gfx_disc_fill(int cx, int cy, int r)
+static void gfx_disc_fill(int cx, int cy, int r, Color color)
 {
 	if (r < 0)
 		return;
-	DrawCircle(cx, cy, (float)r, s_fill_color);
+	DrawCircle(cx, cy, (float)r, color);
 }
 
-static void gfx_disc_stroke(int cx, int cy, int r)
+static void gfx_disc_stroke(int cx, int cy, int r, int line_width, Color color)
 {
 	if (r < 0)
 		return;
-	if (s_line_width <= 1) {
-		DrawCircleLines(cx, cy, (float)r, s_line_color);
+	if (line_width <= 1) {
+		DrawCircleLines(cx, cy, (float)r, color);
 		return;
 	}
 	{
-		float half = (float)(s_line_width - 1) * 0.5f;
+		float half = (float)(line_width - 1) * 0.5f;
 		float inner = (float)r - half - 0.5f;
 		float outer = (float)r + half + 0.5f;
 		int segments = (int)((float)r * 4.0f);
@@ -222,11 +219,11 @@ static void gfx_disc_stroke(int cx, int cy, int r)
 		if (segments > 64)
 			segments = 64;
 		DrawRing((Vector2){ (float)cx, (float)cy }, inner, outer,
-			0.0f, 360.0f, segments, s_line_color);
+			0.0f, 360.0f, segments, color);
 	}
 }
 
-static void gfx_oval_fill(int x1, int y1, int x2, int y2)
+static void gfx_oval_fill(int x1, int y1, int x2, int y2, Color color)
 {
 	float cx = (float)(x1 + x2) * 0.5f;
 	float cy = (float)(y1 + y2) * 0.5f;
@@ -235,10 +232,10 @@ static void gfx_oval_fill(int x1, int y1, int x2, int y2)
 
 	if (rx < 0.0f || ry < 0.0f)
 		return;
-	DrawEllipse((int)floorf(cx + 0.5f), (int)floorf(cy + 0.5f), rx, ry, s_fill_color);
+	DrawEllipse((int)floorf(cx + 0.5f), (int)floorf(cy + 0.5f), rx, ry, color);
 }
 
-static void gfx_oval_stroke(int x1, int y1, int x2, int y2)
+static void gfx_oval_stroke(int x1, int y1, int x2, int y2, int line_width, Color color)
 {
 	float cx = (float)(x1 + x2) * 0.5f;
 	float cy = (float)(y1 + y2) * 0.5f;
@@ -248,23 +245,24 @@ static void gfx_oval_stroke(int x1, int y1, int x2, int y2)
 
 	if (rx < 0.0f || ry < 0.0f)
 		return;
-	if (s_line_width <= 1) {
-		DrawEllipseLines((int)floorf(cx + 0.5f), (int)floorf(cy + 0.5f), rx, ry, s_line_color);
+	if (line_width <= 1) {
+		DrawEllipseLines((int)floorf(cx + 0.5f), (int)floorf(cy + 0.5f), rx, ry, color);
 		return;
 	}
-	for (i = 0; i < s_line_width; i++) {
-		float off = (float)i - (float)(s_line_width - 1) * 0.5f;
+	for (i = 0; i < line_width; i++) {
+		float off = (float)i - (float)(line_width - 1) * 0.5f;
 		float trx = rx + off;
 		float try_ = ry + off;
 
 		if (trx >= 0.0f && try_ >= 0.0f)
 			DrawEllipseLines((int)floorf(cx + 0.5f), (int)floorf(cy + 0.5f),
-				trx, try_, s_line_color);
+				trx, try_, color);
 	}
 }
 
 /* 椭圆弧：raylib 未提供椭圆弧原语，按起止弧度采样并用 DrawLineEx 描边 */
-static void gfx_arc_draw(int x1, int y1, int x2, int y2, double start, double end)
+static void gfx_arc_draw(int x1, int y1, int x2, int y2, double start, double end,
+	int line_width, Color color)
 {
 	float cx = (float)(x1 + x2) * 0.5f;
 	float cy = (float)(y1 + y2) * 0.5f;
@@ -294,12 +292,12 @@ static void gfx_arc_draw(int x1, int y1, int x2, int y2, double start, double en
 		double a = start + span * (double)i / (double)steps;
 		Vector2 cur = { cx + rx * (float)cos(a), cy + ry * (float)sin(a) };
 
-		DrawLineEx(prev, cur, (float)s_line_width, s_line_color);
+		DrawLineEx(prev, cur, (float)line_width, color);
 		prev = cur;
 	}
 }
 
-static void gfx_round_box_fill(int x1, int y1, int x2, int y2, int ew, int eh)
+static void gfx_round_box_fill(int x1, int y1, int x2, int y2, int ew, int eh, Color color)
 {
 	int w = x2 - x1 + 1;
 	int h = y2 - y1 + 1;
@@ -309,7 +307,7 @@ static void gfx_round_box_fill(int x1, int y1, int x2, int y2, int ew, int eh)
 	if (w <= 0 || h <= 0)
 		return;
 	if (ew <= 0 || eh <= 0) {
-		gfx_box_fill(x1, y1, x2, y2);
+		gfx_box_fill(x1, y1, x2, y2, color);
 		return;
 	}
 	radius = (float)((ew < eh ? ew : eh) * 0.5);
@@ -317,10 +315,11 @@ static void gfx_round_box_fill(int x1, int y1, int x2, int y2, int ew, int eh)
 	if (roundness > 1.0f)
 		roundness = 1.0f;
 	DrawRectangleRounded((Rectangle){ (float)x1, (float)y1, (float)w, (float)h },
-		roundness, 8, s_fill_color);
+		roundness, 8, color);
 }
 
-static void gfx_round_box_stroke(int x1, int y1, int x2, int y2, int ew, int eh)
+static void gfx_round_box_stroke(int x1, int y1, int x2, int y2, int ew, int eh,
+	int line_width, Color color)
 {
 	int w = x2 - x1 + 1;
 	int h = y2 - y1 + 1;
@@ -330,7 +329,7 @@ static void gfx_round_box_stroke(int x1, int y1, int x2, int y2, int ew, int eh)
 	if (w <= 0 || h <= 0)
 		return;
 	if (ew <= 0 || eh <= 0) {
-		gfx_box_stroke(x1, y1, x2, y2);
+		gfx_box_stroke(x1, y1, x2, y2, line_width, color);
 		return;
 	}
 	radius = (float)((ew < eh ? ew : eh) * 0.5);
@@ -338,148 +337,191 @@ static void gfx_round_box_stroke(int x1, int y1, int x2, int y2, int ew, int eh)
 	if (roundness > 1.0f)
 		roundness = 1.0f;
 	DrawRectangleRoundedLinesEx((Rectangle){ (float)x1, (float)y1, (float)w, (float)h },
-		roundness, 8, (float)s_line_width, s_line_color);
+		roundness, 8, (float)(line_width > 0 ? line_width : 1), color);
 }
 
-/* ===== 像素风文字：用 GDI 以非抗锯齿微软雅黑烘焙字形到 raylib 纹理图集 ===== */
-#define GFX_ATLAS_SIZE  1024
-#define GFX_GLYPH_PAD   2
-#define GFX_WORK_W      160
-#define GFX_WORK_H      160
-#define GFX_MAX_GLYPHS  512
-
-typedef struct GfxGlyph {
-	int codepoint;
-	int advance;
-	int cell_w;
-	int cell_h;
-	int atlas_x;
-	int atlas_y;
-} GfxGlyph;
+/* ===== 像素风文字：加载随项目分发的中文像素字体，阈值化字形为硬边像素，按需生成字号样式 ===== */
+#define GFX_FONT_REL_PATH "fonts/ark-pixel-12px-zh_hans.ttf"
+#define GFX_FONT_MAX_CODEPOINTS 512
 
 typedef struct GfxFontStyle {
 	int height;
-	int weight;
-	void *gdi_font;
+	int owns_font;
 	int line_height;
-	Texture2D atlas;
-	int cursor_x;
-	int cursor_y;
-	int row_h;
-	int glyph_count;
-	GfxGlyph glyphs[GFX_MAX_GLYPHS];
+	Font font;
 	struct GfxFontStyle *next;
 } GfxFontStyle;
 
 static GfxFontStyle *s_font_styles = NULL;
-static unsigned char s_glyph_rgba[GFX_WORK_W * GFX_WORK_H * 4];
+static int s_font_codepoints[GFX_FONT_MAX_CODEPOINTS];
+static int s_font_codepoint_count = 0;
+static int s_font_codepoints_ready = 0;
+
+static int gfx_cp_compare(const void *a, const void *b)
+{
+	int ca = *(const int *)a;
+	int cb = *(const int *)b;
+
+	return (ca > cb) - (ca < cb);
+}
+
+static void gfx_build_font_codepoints(void)
+{
+	const char *p;
+	int i, j;
+	int n = 0;
+
+	if (s_font_codepoints_ready)
+		return;
+	for (i = 32; i <= 126 && n < GFX_FONT_MAX_CODEPOINTS; i++)
+		s_font_codepoints[n++] = i;
+	p = FONT_CHARSET_TEXT;
+	while (*p != '\0') {
+		int size = 0;
+		int cp = GetCodepointNext(p, &size);
+
+		if (size <= 0)
+			break;
+		if (cp > 126 && n < GFX_FONT_MAX_CODEPOINTS)
+			s_font_codepoints[n++] = cp;
+		p += size;
+	}
+	qsort(s_font_codepoints, (size_t)n, sizeof(int), gfx_cp_compare);
+	j = 0;
+	for (i = 0; i < n; i++) {
+		if (j == 0 || s_font_codepoints[i] != s_font_codepoints[j - 1])
+			s_font_codepoints[j++] = s_font_codepoints[i];
+	}
+	s_font_codepoint_count = j;
+	s_font_codepoints_ready = 1;
+}
+
+static Font gfx_load_crisp_font(const char *path, int height)
+{
+	Font font = { 0 };
+	int data_size = 0;
+	unsigned char *file_data;
+	GlyphInfo *glyphs;
+	Image atlas;
+	int i;
+
+	file_data = LoadFileData(path, &data_size);
+	if (file_data == NULL || data_size <= 0)
+		return font;
+	glyphs = LoadFontData(file_data, data_size, height, s_font_codepoints, s_font_codepoint_count, FONT_DEFAULT);
+	UnloadFileData(file_data);
+	if (glyphs == NULL)
+		return font;
+	for (i = 0; i < s_font_codepoint_count; i++) {
+		Image *img = &glyphs[i].image;
+		unsigned char *px;
+		int p, total;
+
+		if (img->data == NULL || img->width <= 0 || img->height <= 0)
+			continue;
+		if (img->format != PIXELFORMAT_UNCOMPRESSED_GRAYSCALE)
+			continue;
+		px = (unsigned char *)img->data;
+		total = img->width * img->height;
+		for (p = 0; p < total; p++)
+			px[p] = (px[p] >= 110) ? 255 : 0;
+	}
+	font.glyphCount = s_font_codepoint_count;
+	font.glyphPadding = 4;
+	atlas = GenImageFontAtlas(glyphs, &font.recs, s_font_codepoint_count, height, font.glyphPadding, 1);
+	if (atlas.data != NULL) {
+		font.texture = LoadTextureFromImage(atlas);
+		UnloadImage(atlas);
+	}
+	if (font.texture.id == 0) {
+		UnloadFontData(glyphs, s_font_codepoint_count);
+		return font;
+	}
+	font.baseSize = height;
+	font.glyphs = glyphs;
+	SetTextureFilter(font.texture, TEXTURE_FILTER_POINT);
+	return font;
+}
 
 static GfxFontStyle *gfx_get_style(int height, int weight)
 {
 	GfxFontStyle *st;
-	unsigned char *zeros;
-	Image img;
+	char path[1024];
+	const char *dir;
 
+	(void)weight;
 	for (st = s_font_styles; st != NULL; st = st->next) {
-		if (st->height == height && st->weight == weight)
+		if (st->height == height)
 			return st;
 	}
 	st = (GfxFontStyle *)calloc(1, sizeof(GfxFontStyle));
 	if (st == NULL)
-		return s_font_styles;
+		return NULL;
+	gfx_build_font_codepoints();
 	st->height = height;
-	st->weight = weight;
-	st->gdi_font = platform_gdi_font_create(height, weight);
-	st->line_height = platform_gdi_font_line_height(st->gdi_font);
-	if (st->line_height < 1)
-		st->line_height = height;
-	zeros = (unsigned char *)calloc((size_t)GFX_ATLAS_SIZE * GFX_ATLAS_SIZE * 4, 1);
-	if (zeros != NULL) {
-		img.data = zeros;
-		img.width = GFX_ATLAS_SIZE;
-		img.height = GFX_ATLAS_SIZE;
-		img.mipmaps = 1;
-		img.format = PIXELFORMAT_UNCOMPRESSED_R8G8B8A8;
-		st->atlas = LoadTextureFromImage(img);
-		free(zeros);
+	st->line_height = height;
+	dir = GetApplicationDirectory();
+	if (dir == NULL)
+		dir = "";
+	snprintf(path, sizeof(path), "%s%s", dir, GFX_FONT_REL_PATH);
+	path[sizeof(path) - 1] = '\0';
+	if (FileExists(path)) {
+		st->font = gfx_load_crisp_font(path, height);
+		if (st->font.texture.id != 0)
+			st->owns_font = 1;
 	}
-	SetTextureFilter(st->atlas, TEXTURE_FILTER_POINT);
+	if (st->font.texture.id == 0) {
+		st->font = GetFontDefault();
+		st->owns_font = 0;
+	}
 	st->next = s_font_styles;
 	s_font_styles = st;
 	return st;
 }
 
-static GfxGlyph *gfx_get_glyph(GfxFontStyle *st, int cp)
+static int gfx_measure_run(GfxFontStyle *st, const char *text, int len, int weight)
 {
-	GfxGlyph *g;
-	int cell_w = 0, cell_h = 0, advance = 0;
-	int i;
-	int ax, ay;
+	int i = 0;
+	int w = 0;
 
-	if (st == NULL)
-		return NULL;
-	for (i = 0; i < st->glyph_count; i++) {
-		if (st->glyphs[i].codepoint == cp)
-			return &st->glyphs[i];
+	while (i < len) {
+		int size = 0;
+		int cp = GetCodepointNext(text + i, &size);
+		int index;
+
+		if (size <= 0 || i + size > len)
+			break;
+		i += size;
+		index = GetGlyphIndex(st->font, cp);
+		if (index >= 0 && index < st->font.glyphCount)
+			w += st->font.glyphs[index].advanceX;
 	}
-	if (st->glyph_count >= GFX_MAX_GLYPHS)
-		return NULL;
-	if (!platform_gdi_glyph_render(st->gdi_font, (unsigned int)cp, GFX_GLYPH_PAD,
-		s_glyph_rgba, GFX_WORK_W, GFX_WORK_H, &cell_w, &cell_h, &advance))
-		return NULL;
-
-	if (st->cursor_x + cell_w > GFX_ATLAS_SIZE) {
-		st->cursor_x = 0;
-		st->cursor_y += st->row_h;
-		st->row_h = 0;
-	}
-	if (st->cursor_y + cell_h > GFX_ATLAS_SIZE)
-		return NULL;
-	ax = st->cursor_x;
-	ay = st->cursor_y;
-	st->cursor_x += cell_w;
-	if (cell_h > st->row_h)
-		st->row_h = cell_h;
-
-	if (st->atlas.id != 0)
-		UpdateTextureRec(st->atlas,
-			(Rectangle){ (float)ax, (float)ay, (float)cell_w, (float)cell_h }, s_glyph_rgba);
-
-	g = &st->glyphs[st->glyph_count++];
-	g->codepoint = cp;
-	g->advance = advance;
-	g->cell_w = cell_w;
-	g->cell_h = cell_h;
-	g->atlas_x = ax;
-	g->atlas_y = ay;
-	return g;
+	if (weight >= FW_BOLD)
+		w += 1;
+	return w;
 }
 
 static int gfx_text_width(const char *text)
 {
 	GfxFontStyle *st;
-	int w = 0;
-	int i = 0;
 	int len = (int)strlen(text);
+	int max_w = 0;
+	int start = 0;
+	int i;
 
 	st = gfx_get_style(s_text_height, s_text_weight);
 	if (st == NULL)
 		return 0;
-	while (i < len) {
-		int size = 0;
-		int cp = GetCodepointNext(text + i, &size);
-		GfxGlyph *g;
+	for (i = 0; i <= len; i++) {
+		if (i == len || text[i] == '\n') {
+			int w = gfx_measure_run(st, text + start, i - start, s_text_weight);
 
-		if (size <= 0)
-			break;
-		i += size;
-		if (cp == '\n')
-			continue;
-		g = gfx_get_glyph(st, cp);
-		if (g != NULL)
-			w += g->advance;
+			if (w > max_w)
+				max_w = w;
+			start = i + 1;
+		}
 	}
-	return w;
+	return max_w;
 }
 
 static int gfx_text_height(const char *text)
@@ -490,39 +532,42 @@ static int gfx_text_height(const char *text)
 	return (st != NULL) ? st->line_height : s_text_height;
 }
 
-static void gfx_text_out(int x, int y, const char *text)
+static void gfx_draw_text_run(GfxFontStyle *st, const char *text, int len,
+	int x, int y, int weight, Color color)
+{
+	char buf[1024];
+
+	if (len >= (int)sizeof(buf))
+		len = (int)sizeof(buf) - 1;
+	if (len < 0)
+		len = 0;
+	memcpy(buf, text, (size_t)len);
+	buf[len] = '\0';
+	if (len == 0)
+		return;
+	DrawTextEx(st->font, buf, (Vector2){ (float)x, (float)y },
+		(float)st->height, 0.0f, color);
+	if (weight >= FW_BOLD)
+		DrawTextEx(st->font, buf, (Vector2){ (float)x + 1.0f, (float)y },
+			(float)st->height, 0.0f, color);
+}
+
+static void gfx_text_out(int x, int y, const char *text, Color color)
 {
 	GfxFontStyle *st;
-	int pen_x = x;
-	int i = 0;
 	int len = (int)strlen(text);
+	int start = 0;
+	int i;
 
 	st = gfx_get_style(s_text_height, s_text_weight);
 	if (st == NULL)
 		return;
-	while (i < len) {
-		int size = 0;
-		int cp = GetCodepointNext(text + i, &size);
-		GfxGlyph *g;
-
-		if (size <= 0)
-			break;
-		i += size;
-		if (cp == '\n') {
+	for (i = 0; i <= len; i++) {
+		if (i == len || text[i] == '\n') {
+			gfx_draw_text_run(st, text + start, i - start, x, y, s_text_weight, color);
 			y += st->line_height;
-			pen_x = x;
-			continue;
+			start = i + 1;
 		}
-		g = gfx_get_glyph(st, cp);
-		if (g == NULL)
-			continue;
-		DrawTexturePro(st->atlas,
-			(Rectangle){ (float)g->atlas_x, (float)g->atlas_y,
-				(float)g->cell_w, (float)g->cell_h },
-			(Rectangle){ (float)(pen_x - GFX_GLYPH_PAD), (float)(y - GFX_GLYPH_PAD),
-				(float)g->cell_w, (float)g->cell_h },
-			(Vector2){ 0.0f, 0.0f }, 0.0f, s_text_color);
-		pen_x += g->advance;
 	}
 }
 
@@ -531,9 +576,10 @@ static void gfx_draw_symbol_centered(int cx, int cy, int height, int weight,
 	const char *text, Color fg, float scale_x, int mirror)
 {
 	GfxFontStyle *st = gfx_get_style(height, weight);
-	GfxGlyph *g;
 	int size = 0;
 	int cp;
+	int index;
+	Rectangle rec;
 	int dest_w;
 	int dest_h;
 	Rectangle src;
@@ -542,22 +588,27 @@ static void gfx_draw_symbol_centered(int cx, int cy, int height, int weight,
 	if (st == NULL || scale_x <= 0.0f)
 		return;
 	cp = GetCodepointNext(text, &size);
-	g = gfx_get_glyph(st, cp);
-	if (g == NULL)
+	index = GetGlyphIndex(st->font, cp);
+	if (index < 0 || index >= st->font.glyphCount)
 		return;
-	dest_w = (int)((float)g->cell_w * scale_x + 0.5f);
+	rec = st->font.recs[index];
+	if (rec.width <= 0.0f || rec.height <= 0.0f)
+		return;
+	dest_w = (int)(rec.width * scale_x + 0.5f);
 	if (dest_w < 1)
 		dest_w = 1;
-	dest_h = g->cell_h;
+	dest_h = (int)rec.height;
 	if (mirror)
-		src = (Rectangle){ (float)(g->atlas_x + g->cell_w), (float)g->atlas_y,
-			(float)-g->cell_w, (float)g->cell_h };
+		src = (Rectangle){ rec.x + rec.width, rec.y, -rec.width, rec.height };
 	else
-		src = (Rectangle){ (float)g->atlas_x, (float)g->atlas_y,
-			(float)g->cell_w, (float)g->cell_h };
+		src = (Rectangle){ rec.x, rec.y, rec.width, rec.height };
 	dst = (Rectangle){ (float)(cx - dest_w / 2), (float)(cy - dest_h / 2),
 		(float)dest_w, (float)dest_h };
-	DrawTexturePro(st->atlas, src, dst, (Vector2){ 0.0f, 0.0f }, 0.0f, fg);
+	DrawTexturePro(st->font.texture, src, dst, (Vector2){ 0.0f, 0.0f }, 0.0f, fg);
+	if (weight >= FW_BOLD)
+		DrawTexturePro(st->font.texture, src,
+			(Rectangle){ dst.x + 1.0f, dst.y, dst.width, dst.height },
+			(Vector2){ 0.0f, 0.0f }, 0.0f, fg);
 }
 
 /* 玩法世界相机：每帧按镜头中心世界坐标构造，世界空间图层通过 BeginMode2D 直接使用世界坐标绘制 */
@@ -602,9 +653,9 @@ static void ui_font(int height, int weight)
 	s_text_weight = weight;
 }
 
-static void text_center(int cx, int y, const char *text)
+static void text_center(int cx, int y, const char *text, Color color)
 {
-	gfx_text_out(cx - gfx_text_width(text) / 2, y, text);
+	gfx_text_out(cx - gfx_text_width(text) / 2, y, text, color);
 }
 
 static Color mix_color(Color a, Color b, double t)
@@ -617,24 +668,33 @@ static Color mix_color(Color a, Color b, double t)
 /* 圆形金币：外圈描边、内圈高光，中间为美刀符号（静态，用于右上角金币气泡） */
 static void draw_coin(int cx, int cy, int radius)
 {
-	gfx_set_line_width(2);
-	gfx_set_fill(COL_COIN);
-	gfx_set_line(COL_COIN_LO);
-	gfx_disc_fill(cx, cy, radius);
-	gfx_disc_stroke(cx, cy, radius);
+	Color st_fill = { 0, 0, 0, 255 };
+	Color st_line = { 0, 0, 0, 255 };
+	int st_width = 1;
+	Color st_tcolor = { 255, 255, 255, 255 };
 
-	gfx_set_line(COL_COIN_HI);
-	gfx_disc_stroke(cx, cy, radius - 4);
+	st_width = gfx_line_width(2);
+	st_fill = COL_COIN;
+	st_line = COL_COIN_LO;
+	gfx_disc_fill(cx, cy, radius, st_fill);
+	gfx_disc_stroke(cx, cy, radius, st_width, st_line);
+
+	st_line = COL_COIN_HI;
+	gfx_disc_stroke(cx, cy, radius - 4, st_width, st_line);
 
 	ui_font(radius * 3 / 2, FW_BOLD);
-	gfx_set_text_color(COL_COIN_TEXT);
-	gfx_text_out(cx - gfx_text_width("$") / 2, cy - gfx_text_height("$") / 2, "$");
+	st_tcolor = COL_COIN_TEXT;
+	gfx_text_out(cx - gfx_text_width("$") / 2, cy - gfx_text_height("$") / 2, "$", st_tcolor);
 }
 
 /* 道具图标：传送门为多层旋涡圆环，吸铁石为带描边与高光的 U 形磁铁，雾灯为玻璃罩油灯，地图与背包槽位共用；
    now 为动画时间（暂停时由调用方传入冻结时间戳），用于传送门的公转、呼吸与旋涡高光弧及雾灯火焰摇曳 */
 static void draw_item_icon(int cx, int cy, int item, int r, unsigned long now)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+	Color st_line = { 0, 0, 0, 255 };
+	int st_width = 1;
+
 	if (item == ITEM_PORTAL) {
 		int rim = (r >= 20) ? 3 : 1;
 		int i;
@@ -643,35 +703,35 @@ static void draw_item_icon(int cx, int cy, int item, int r, unsigned long now)
 		double breathe = 0.5 + 0.5 * sin(spin * 2.0);
 		int core_r = r / 6 + (int)(breathe * (r >= 20 ? 1.6 : 0.9));
 
-		gfx_set_line_width(rim);
-		gfx_set_fill(COL_ITEM_PORTAL_DARK);
-		gfx_disc_fill(cx, cy, r);
-		gfx_set_line(COL_ITEM_PORTAL_MID);
-		gfx_disc_stroke(cx, cy, r - rim);
+		st_width = gfx_line_width(rim);
+		st_fill = COL_ITEM_PORTAL_DARK;
+		gfx_disc_fill(cx, cy, r, st_fill);
+		st_line = COL_ITEM_PORTAL_MID;
+		gfx_disc_stroke(cx, cy, r - rim, st_width, st_line);
 
-		gfx_set_fill(COL_ITEM_PORTAL);
-		gfx_disc_fill(cx, cy, r * 9 / 10);
+		st_fill = COL_ITEM_PORTAL;
+		gfx_disc_fill(cx, cy, r * 9 / 10, st_fill);
 
-		gfx_set_fill(COL_ITEM_PORTAL_DARK);
-		gfx_disc_fill(cx, cy, r * 7 / 10);
+		st_fill = COL_ITEM_PORTAL_DARK;
+		gfx_disc_fill(cx, cy, r * 7 / 10, st_fill);
 
-		gfx_set_fill(COL_ITEM_PORTAL_MID);
-		gfx_disc_fill(cx, cy, r * 11 / 20);
+		st_fill = COL_ITEM_PORTAL_MID;
+		gfx_disc_fill(cx, cy, r * 11 / 20, st_fill);
 
 		/* 内圈光核随呼吸明暗变化 */
-		gfx_set_fill(mix_color(COL_ITEM_PORTAL_LIGHT, COL_RGB(236, 252, 255),
-			0.15 + 0.35 * breathe));
-		gfx_disc_fill(cx, cy, r * 3 / 10);
+		st_fill = mix_color(COL_ITEM_PORTAL_LIGHT, COL_RGB(236, 252, 255),
+			0.15 + 0.35 * breathe);
+		gfx_disc_fill(cx, cy, r * 3 / 10, st_fill);
 
-		gfx_set_fill(mix_color(COL_RGB(236, 252, 255), COL_ITEM_PORTAL_LIGHT,
-			0.35 * (1.0 - breathe)));
-		gfx_disc_fill(cx, cy, core_r);
+		st_fill = mix_color(COL_RGB(236, 252, 255), COL_ITEM_PORTAL_LIGHT,
+			0.35 * (1.0 - breathe));
+		gfx_disc_fill(cx, cy, core_r, st_fill);
 
 		/* 缓慢旋转的旋涡高光弧与环绕光点 */
-		gfx_set_line(COL_ITEM_PORTAL_LIGHT);
-		gfx_set_line_width(rim);
+		st_line = COL_ITEM_PORTAL_LIGHT;
+		st_width = gfx_line_width(rim);
 		gfx_arc_draw(cx - r * 4 / 5, cy - r * 4 / 5, cx + r * 4 / 5, cy + r * 4 / 5,
-			spin + COIN_PI * 1.05, spin + COIN_PI * 1.55);
+			spin + COIN_PI * 1.05, spin + COIN_PI * 1.55, st_width, st_line);
 
 		for (i = 0; i < 4; i++) {
 			double ang = spin + COIN_PI / 4.0 + i * COIN_PI / 2.0;
@@ -679,9 +739,9 @@ static void draw_item_icon(int cx, int cy, int item, int r, unsigned long now)
 			int dx = (int)(cos(ang) * r * 0.62);
 			int dy = (int)(sin(ang) * r * 0.62);
 
-			gfx_set_fill(mix_color(COL_ITEM_PORTAL_LIGHT, COL_RGB(236, 252, 255),
-				0.25 + 0.65 * pulse));
-			gfx_disc_fill(cx + dx, cy + dy, r / 12 + 1);
+			st_fill = mix_color(COL_ITEM_PORTAL_LIGHT, COL_RGB(236, 252, 255),
+				0.25 + 0.65 * pulse);
+			gfx_disc_fill(cx + dx, cy + dy, r / 12 + 1, st_fill);
 		}
 	} else if (item == ITEM_MAGNET) {
 		int t = r * 2 / 5;
@@ -697,52 +757,52 @@ static void draw_item_icon(int cx, int cy, int item, int r, unsigned long now)
 			hi_w = 1;
 
 		/* 深色描边与底部圆角 */
-		gfx_set_line_width(t + ow * 2);
-		gfx_set_line(COL_ITEM_MAGNET_DARK);
-		gfx_segment(cx - hx, top + t / 2, cx - hx, bot);
-		gfx_segment(cx - hx, bot, cx + hx, bot);
-		gfx_segment(cx + hx, bot, cx + hx, top + t / 2);
-		gfx_set_fill(COL_ITEM_MAGNET_DARK);
-		gfx_disc_fill(cx - hx, bot, (t + ow * 2) / 2);
-		gfx_disc_fill(cx + hx, bot, (t + ow * 2) / 2);
+		st_width = gfx_line_width(t + ow * 2);
+		st_line = COL_ITEM_MAGNET_DARK;
+		gfx_segment(cx - hx, top + t / 2, cx - hx, bot, st_width, st_line);
+		gfx_segment(cx - hx, bot, cx + hx, bot, st_width, st_line);
+		gfx_segment(cx + hx, bot, cx + hx, top + t / 2, st_width, st_line);
+		st_fill = COL_ITEM_MAGNET_DARK;
+		gfx_disc_fill(cx - hx, bot, (t + ow * 2) / 2, st_fill);
+		gfx_disc_fill(cx + hx, bot, (t + ow * 2) / 2, st_fill);
 
 		/* 红色磁体 */
-		gfx_set_line_width(t);
-		gfx_set_line(COL_ITEM_MAGNET);
-		gfx_segment(cx - hx, top + t / 2, cx - hx, bot);
-		gfx_segment(cx - hx, bot, cx + hx, bot);
-		gfx_segment(cx + hx, bot, cx + hx, top + t / 2);
-		gfx_set_fill(COL_ITEM_MAGNET);
-		gfx_disc_fill(cx - hx, bot, t / 2);
-		gfx_disc_fill(cx + hx, bot, t / 2);
+		st_width = gfx_line_width(t);
+		st_line = COL_ITEM_MAGNET;
+		gfx_segment(cx - hx, top + t / 2, cx - hx, bot, st_width, st_line);
+		gfx_segment(cx - hx, bot, cx + hx, bot, st_width, st_line);
+		gfx_segment(cx + hx, bot, cx + hx, top + t / 2, st_width, st_line);
+		st_fill = COL_ITEM_MAGNET;
+		gfx_disc_fill(cx - hx, bot, t / 2, st_fill);
+		gfx_disc_fill(cx + hx, bot, t / 2, st_fill);
 
 		/* 磁体高光 */
-		gfx_set_line_width(hi_w);
-		gfx_set_line(COL_ITEM_MAGNET_HI);
-		gfx_segment(cx - hx - t / 5, top + t, cx - hx - t / 5, bot - t / 2);
-		gfx_segment(cx - hx + t / 2, bot - t / 5, cx + hx - t / 2, bot - t / 5);
+		st_width = gfx_line_width(hi_w);
+		st_line = COL_ITEM_MAGNET_HI;
+		gfx_segment(cx - hx - t / 5, top + t, cx - hx - t / 5, bot - t / 2, st_width, st_line);
+		gfx_segment(cx - hx + t / 2, bot - t / 5, cx + hx - t / 2, bot - t / 5, st_width, st_line);
 
 		/* 银白磁极与描边 */
-		gfx_set_line_width(t + ow * 2);
-		gfx_set_line(COL_ITEM_MAGNET_DARK);
-		gfx_segment(cx - hx, top, cx - hx, top + t / 2);
-		gfx_segment(cx + hx, top, cx + hx, top + t / 2);
-		gfx_set_fill(COL_ITEM_MAGNET_DARK);
-		gfx_disc_fill(cx - hx, top, (t + ow * 2) / 2);
-		gfx_disc_fill(cx + hx, top, (t + ow * 2) / 2);
+		st_width = gfx_line_width(t + ow * 2);
+		st_line = COL_ITEM_MAGNET_DARK;
+		gfx_segment(cx - hx, top, cx - hx, top + t / 2, st_width, st_line);
+		gfx_segment(cx + hx, top, cx + hx, top + t / 2, st_width, st_line);
+		st_fill = COL_ITEM_MAGNET_DARK;
+		gfx_disc_fill(cx - hx, top, (t + ow * 2) / 2, st_fill);
+		gfx_disc_fill(cx + hx, top, (t + ow * 2) / 2, st_fill);
 
-		gfx_set_line_width(t);
-		gfx_set_line(COL_ITEM_MAGNET_TIP);
-		gfx_segment(cx - hx, top, cx - hx, top + t / 2);
-		gfx_segment(cx + hx, top, cx + hx, top + t / 2);
-		gfx_set_fill(COL_ITEM_MAGNET_TIP);
-		gfx_disc_fill(cx - hx, top, t / 2);
-		gfx_disc_fill(cx + hx, top, t / 2);
+		st_width = gfx_line_width(t);
+		st_line = COL_ITEM_MAGNET_TIP;
+		gfx_segment(cx - hx, top, cx - hx, top + t / 2, st_width, st_line);
+		gfx_segment(cx + hx, top, cx + hx, top + t / 2, st_width, st_line);
+		st_fill = COL_ITEM_MAGNET_TIP;
+		gfx_disc_fill(cx - hx, top, t / 2, st_fill);
+		gfx_disc_fill(cx + hx, top, t / 2, st_fill);
 
-		gfx_set_line_width(hi_w);
-		gfx_set_line(COL_RGB(255, 255, 255));
-		gfx_segment(cx - hx - t / 5, top + t / 8, cx - hx - t / 5, top + t / 3);
-		gfx_segment(cx + hx - t / 5, top + t / 8, cx + hx - t / 5, top + t / 3);
+		st_width = gfx_line_width(hi_w);
+		st_line = COL_RGB(255, 255, 255);
+		gfx_segment(cx - hx - t / 5, top + t / 8, cx - hx - t / 5, top + t / 3, st_width, st_line);
+		gfx_segment(cx + hx - t / 5, top + t / 8, cx + hx - t / 5, top + t / 3, st_width, st_line);
 	} else if (item == ITEM_LAMP) {
 		int ow = (r >= 20) ? 3 : 1;
 		double t = (double)(now % (unsigned long)LAMP_FLAME_MS) /
@@ -756,51 +816,51 @@ static void draw_item_icon(int cx, int cy, int item, int r, unsigned long now)
 		int tip_dx;
 
 		/* 暖色光晕，随火焰轻微明暗 */
-		gfx_set_fill(mix_color(COL_ITEM_LAMP_MID, COL_ITEM_LAMP,
-			0.20 + 0.20 * glow));
-		gfx_disc_fill(cx, cy, r);
+		st_fill = mix_color(COL_ITEM_LAMP_MID, COL_ITEM_LAMP,
+			0.20 + 0.20 * glow);
+		gfx_disc_fill(cx, cy, r, st_fill);
 
 		/* 金属底座与油壶 */
-		gfx_set_line_width(ow);
-		gfx_set_line(COL_ITEM_LAMP_DARK);
-		gfx_set_fill(COL_ITEM_LAMP_DARK);
+		st_width = gfx_line_width(ow);
+		st_line = COL_ITEM_LAMP_DARK;
+		st_fill = COL_ITEM_LAMP_DARK;
 		gfx_round_box_fill(cx - r * 2 / 5, cy + r * 2 / 3,
-			cx + r * 2 / 5, cy + r * 5 / 6, r / 5, r / 5);
-		gfx_set_fill(COL_ITEM_LAMP_MID);
+			cx + r * 2 / 5, cy + r * 5 / 6, r / 5, r / 5, st_fill);
+		st_fill = COL_ITEM_LAMP_MID;
 		gfx_box_fill(cx - r / 4, cy + r * 3 / 4,
-			cx + r / 4, cy + r * 5 / 6 - ow);
+			cx + r / 4, cy + r * 5 / 6 - ow, st_fill);
 
-		gfx_set_fill(COL_ITEM_LAMP_DARK);
+		st_fill = COL_ITEM_LAMP_DARK;
 		gfx_oval_fill(cx - r * 2 / 5, cy + r / 3,
-			cx + r * 2 / 5, cy + r * 3 / 4);
-		gfx_set_fill(COL_ITEM_LAMP_MID);
+			cx + r * 2 / 5, cy + r * 3 / 4, st_fill);
+		st_fill = COL_ITEM_LAMP_MID;
 		gfx_oval_fill(cx - r * 3 / 10, cy + r * 2 / 5,
-			cx + r * 3 / 10, cy + r * 7 / 10);
-		gfx_set_fill(COL_ITEM_LAMP_HI);
+			cx + r * 3 / 10, cy + r * 7 / 10, st_fill);
+		st_fill = COL_ITEM_LAMP_HI;
 		gfx_oval_fill(cx - r / 5, cy + r / 2,
-			cx - r / 12, cy + r * 3 / 5);
+			cx - r / 12, cy + r * 3 / 5, st_fill);
 
 		/* 灯颈/燃烧器 */
-		gfx_set_fill(COL_ITEM_LAMP_DARK);
+		st_fill = COL_ITEM_LAMP_DARK;
 		gfx_box_fill(cx - r / 6, cy + r / 5,
-			cx + r / 6, cy + r / 2);
-		gfx_set_fill(COL_ITEM_LAMP_MID);
+			cx + r / 6, cy + r / 2, st_fill);
+		st_fill = COL_ITEM_LAMP_MID;
 		gfx_box_fill(cx - r / 8, cy + r / 4,
-			cx + r / 8, cy + r / 3);
+			cx + r / 8, cy + r / 3, st_fill);
 
 		/* 玻璃灯罩：深色外框与暖色内腔 */
-		gfx_set_fill(COL_ITEM_LAMP_DARK);
+		st_fill = COL_ITEM_LAMP_DARK;
 		gfx_round_box_fill(cx - r * 3 / 10, cy - r * 2 / 3,
-			cx + r * 3 / 10, cy + r / 4, r / 3, r / 3);
-		gfx_set_fill(mix_color(COL_ITEM_LAMP_MID, COL_ITEM_LAMP, 0.35));
-		gfx_set_line(mix_color(COL_ITEM_LAMP_MID, COL_ITEM_LAMP, 0.35));
+			cx + r * 3 / 10, cy + r / 4, r / 3, r / 3, st_fill);
+		st_fill = mix_color(COL_ITEM_LAMP_MID, COL_ITEM_LAMP, 0.35);
+		st_line = mix_color(COL_ITEM_LAMP_MID, COL_ITEM_LAMP, 0.35);
 		gfx_round_box_fill(cx - r / 5, cy - r * 3 / 5,
-			cx + r / 5, cy + r / 6, r / 4, r / 4);
+			cx + r / 5, cy + r / 6, r / 4, r / 4, st_fill);
 
 		/* 灯芯与双层火焰 */
-		gfx_set_line_width((r >= 20) ? 2 : 1);
-		gfx_set_line(COL_ITEM_LAMP_DARK);
-		gfx_segment(cx, cy + r / 4, cx, cy + r / 7);
+		st_width = gfx_line_width((r >= 20) ? 2 : 1);
+		st_line = COL_ITEM_LAMP_DARK;
+		gfx_segment(cx, cy + r / 4, cx, cy + r / 7, st_width, st_line);
 
 		flame_cx = cx + (int)(sway * r * 0.08 + (sway >= 0 ? 0.5 : -0.5));
 		flame_base = cy + r / 7;
@@ -812,32 +872,32 @@ static void draw_item_icon(int cx, int cy, int item, int r, unsigned long now)
 			flame_h = 2;
 		tip_dx = (int)(sway * r * 0.04);
 
-		gfx_set_fill(COL_ITEM_LAMP_FLAME);
+		st_fill = COL_ITEM_LAMP_FLAME;
 		gfx_oval_fill(flame_cx - flame_w, flame_base - flame_h,
-			flame_cx + flame_w, flame_base);
+			flame_cx + flame_w, flame_base, st_fill);
 		gfx_oval_fill(flame_cx + tip_dx - flame_w * 2 / 3,
 			flame_base - flame_h - flame_h / 3,
 			flame_cx + tip_dx + flame_w * 2 / 3,
-			flame_base - flame_h / 2);
-		gfx_set_fill(COL_ITEM_LAMP_FLAME_CORE);
+			flame_base - flame_h / 2, st_fill);
+		st_fill = COL_ITEM_LAMP_FLAME_CORE;
 		gfx_oval_fill(flame_cx - flame_w * 3 / 5, flame_base - flame_h * 2 / 3,
-			flame_cx + flame_w * 3 / 5, flame_base);
+			flame_cx + flame_w * 3 / 5, flame_base, st_fill);
 
 		/* 玻璃高光 */
-		gfx_set_line_width((r >= 20) ? 2 : 1);
-		gfx_set_line(COL_ITEM_LAMP_HI);
-		gfx_segment(cx - r / 7, cy - r / 2, cx - r / 7, cy - r / 12);
+		st_width = gfx_line_width((r >= 20) ? 2 : 1);
+		st_line = COL_ITEM_LAMP_HI;
+		gfx_segment(cx - r / 7, cy - r / 2, cx - r / 7, cy - r / 12, st_width, st_line);
 
 		/* 顶部灯帽与旋钮 */
-		gfx_set_fill(COL_ITEM_LAMP_DARK);
-		gfx_set_line(COL_ITEM_LAMP_DARK);
+		st_fill = COL_ITEM_LAMP_DARK;
+		st_line = COL_ITEM_LAMP_DARK;
 		gfx_round_box_fill(cx - r / 5, cy - r * 3 / 4,
-			cx + r / 5, cy - r * 3 / 5, r / 6, r / 6);
-		gfx_set_fill(COL_ITEM_LAMP_MID);
+			cx + r / 5, cy - r * 3 / 5, r / 6, r / 6, st_fill);
+		st_fill = COL_ITEM_LAMP_MID;
 		gfx_box_fill(cx - r / 6, cy - r * 7 / 10,
-			cx + r / 6, cy - r * 3 / 5 - ow);
-		gfx_set_fill(COL_ITEM_LAMP_DARK);
-		gfx_disc_fill(cx, cy - r * 4 / 5, (r / 10 > 1) ? r / 10 : 1);
+			cx + r / 6, cy - r * 3 / 5 - ow, st_fill);
+		st_fill = COL_ITEM_LAMP_DARK;
+		gfx_disc_fill(cx, cy - r * 4 / 5, (r / 10 > 1) ? r / 10 : 1, st_fill);
 	}
 }
 
@@ -851,6 +911,10 @@ static void draw_dollar(int cx, int cy, int height, Color fg, double scale_x, in
    即从上方俯视的逆时针方向；偏转时币面收窄并露出金币厚度 */
 static void draw_coin_spin(int cx, int cy, int radius, double angle)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+	Color st_line = { 0, 0, 0, 255 };
+	int st_width = 1;
+
 	double c = cos(angle);
 	double s = sin(angle);
 	double ac = fabs(c);
@@ -874,41 +938,41 @@ static void draw_coin_spin(int cx, int cy, int radius, double angle)
 	face_x = cx + face_dx;
 	back_x = cx - face_dx;
 
-	gfx_set_line_width(lw);
-	gfx_set_fill(COL_COIN_LO);
-	gfx_set_line(COL_COIN_LO);
+	st_width = gfx_line_width(lw);
+	st_fill = COL_COIN_LO;
+	st_line = COL_COIN_LO;
 	/* 沿前后两面的偏移方向连续叠放椭圆，形成贴合币面轮廓的厚度侧边 */
 	if (face_x == back_x) {
-		gfx_oval_fill(back_x - w, cy - radius, back_x + w, cy + radius);
+		gfx_oval_fill(back_x - w, cy - radius, back_x + w, cy + radius, st_fill);
 	} else {
 		int step = (face_x > back_x) ? 1 : -1;
 		int x;
 		for (x = back_x; x != face_x + step; x += step)
-			gfx_oval_fill(x - w, cy - radius, x + w, cy + radius);
+			gfx_oval_fill(x - w, cy - radius, x + w, cy + radius, st_fill);
 	}
 
 	/* 可见面：背面比正面略暗，翻转时呈现明暗变化 */
 	face_t = ac * (c >= 0 ? 1.0 : 0.85);
-	gfx_set_fill(mix_color(COL_COIN_BACK, COL_COIN, face_t));
-	gfx_set_line(COL_COIN_LO);
-	gfx_oval_fill(face_x - w, cy - radius, face_x + w, cy + radius);
-	gfx_oval_stroke(face_x - w, cy - radius, face_x + w, cy + radius);
+	st_fill = mix_color(COL_COIN_BACK, COL_COIN, face_t);
+	st_line = COL_COIN_LO;
+	gfx_oval_fill(face_x - w, cy - radius, face_x + w, cy + radius, st_fill);
+	gfx_oval_stroke(face_x - w, cy - radius, face_x + w, cy + radius, st_width, st_line);
 
 	if (w >= rim + 2) {
 		ring_w = (int)((radius - rim) * ac + 0.5);
 		if (ring_w < 1)
 			ring_w = 1;
-		gfx_set_line(mix_color(COL_COIN_LO, COL_COIN_HI, face_t));
-		gfx_set_line_width((radius >= 24) ? 2 : 1);
-		gfx_oval_stroke(face_x - ring_w, cy - (radius - rim), face_x + ring_w, cy + (radius - rim));
+		st_line = mix_color(COL_COIN_LO, COL_COIN_HI, face_t);
+		st_width = gfx_line_width((radius >= 24) ? 2 : 1);
+		gfx_oval_stroke(face_x - ring_w, cy - (radius - rim), face_x + ring_w, cy + (radius - rim), st_width, st_line);
 
 		if (w >= rim * 2 + 2) {
 			int inner_w = (int)((radius - rim * 2) * ac + 0.5);
 			if (inner_w < 1)
 				inner_w = 1;
-			gfx_set_line(mix_color(COL_COIN_LO, COL_COIN_HI, face_t * 0.45));
+			st_line = mix_color(COL_COIN_LO, COL_COIN_HI, face_t * 0.45);
 			gfx_oval_stroke(face_x - inner_w, cy - (radius - rim * 2),
-				face_x + inner_w, cy + (radius - rim * 2));
+				face_x + inner_w, cy + (radius - rim * 2), st_width, st_line);
 		}
 	}
 
@@ -918,8 +982,8 @@ static void draw_coin_spin(int cx, int cy, int radius, double angle)
 		int gy = cy - radius * 2 / 5;
 		int gw = radius / 8;
 		int gh = radius / 12;
-		gfx_set_fill(mix_color(COL_COIN_HI, COL_RGB(255, 255, 255), 0.35 * face_t));
-		gfx_oval_fill(gx - gw, gy - gh, gx + gw, gy + gh);
+		st_fill = mix_color(COL_COIN_HI, COL_RGB(255, 255, 255), 0.35 * face_t);
+		gfx_oval_fill(gx - gw, gy - gh, gx + gw, gy + gh, st_fill);
 	}
 
 	/* 美刀符号与币面同步横向收窄、随明暗淡出；背面朝向观察者时水平镜像 */
@@ -948,9 +1012,11 @@ static unsigned int tile_hash(int c, int r, unsigned int salt)
 /* 在当前工作图像内按逻辑像素（4x4）填充矩形 */
 static void tile_px(int lx, int ly, int lw, int lh, Color col)
 {
-	gfx_set_fill(col);
+	Color st_fill = { 0, 0, 0, 255 };
+
+	st_fill = col;
 	gfx_box_fill(lx * TILE_PX, ly * TILE_PX,
-		(lx + lw) * TILE_PX - 1, (ly + lh) * TILE_PX - 1);
+		(lx + lw) * TILE_PX - 1, (ly + lh) * TILE_PX - 1, st_fill);
 }
 
 static void tile_px_clip(int lx, int ly, int lw, int lh, Color col,
@@ -1436,9 +1502,11 @@ static int wall_neighbor_mask(const GameState *state, int c, int r)
 /* 在屏幕坐标下按逻辑像素（4x4）填充矩形 */
 static void screen_px(int x0, int y0, int lx, int ly, int lw, int lh, Color col)
 {
-	gfx_set_fill(col);
+	Color st_fill = { 0, 0, 0, 255 };
+
+	st_fill = col;
 	gfx_box_fill(x0 + lx * TILE_PX, y0 + ly * TILE_PX,
-		x0 + (lx + lw) * TILE_PX - 1, y0 + (ly + lh) * TILE_PX - 1);
+		x0 + (lx + lw) * TILE_PX - 1, y0 + (ly + lh) * TILE_PX - 1, st_fill);
 }
 
 /* 起终点标记：像素符文空心方框，蓝起红终，四边中点带脉动光点 */
@@ -1488,6 +1556,8 @@ static void draw_cell_marker(int col, int row, int is_end, unsigned long now)
 static void draw_moss_glow(const GameState *state, unsigned long now,
 	int c0, int c1, int r0, int r1)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+
 	int r, c;
 
 	for (r = r0; r <= r1; r++)
@@ -1513,14 +1583,16 @@ static void draw_moss_glow(const GameState *state, unsigned long now,
 			pulse = 0.5 + 0.5 * sin((double)(now % 2600) / 2600.0 * 2.0 * COIN_PI +
 				(double)(h % 100) * 0.0628);
 			col = mix_color(COL_MOSS_DARK, COL_MOSS_GLOW, 0.15 + 0.55 * pulse);
-			gfx_set_fill(col);
-			gfx_box_fill(x, y, x + TILE_PX - 1, y + TILE_PX - 1);
+			st_fill = col;
+			gfx_box_fill(x, y, x + TILE_PX - 1, y + TILE_PX - 1, st_fill);
 		}
 }
 
 /* 空气中缓慢漂浮的孢子光尘：位置由时间确定性计算，限制在地图可见范围内 */
 static void draw_drifting_spores(const GameState *state, unsigned long now)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+
 	int mx0 = (int)floorf(s_world_cam.target.x - s_world_cam.offset.x);
 	int my0 = (int)floorf(s_world_cam.target.y - s_world_cam.offset.y);
 	int x0 = mx0 > 0 ? mx0 : 0;
@@ -1558,16 +1630,18 @@ static void draw_drifting_spores(const GameState *state, unsigned long now)
 		y = y0 + (int)py;
 		twinkle = 0.5 + 0.5 * sin(sec * 1.6 + (double)i * 2.3);
 		col = mix_color(COL_MOSS_DARK, COL_MOSS_GLOW, 0.18 + 0.30 * twinkle);
-		gfx_set_fill(col);
+		st_fill = col;
 		if (i % 5 == 0)
-			gfx_box_fill(x, y, x + 2, y + 2);
+			gfx_box_fill(x, y, x + 2, y + 2, st_fill);
 		else
-			gfx_box_fill(x, y, x + 1, y + 1);
+			gfx_box_fill(x, y, x + 1, y + 1, st_fill);
 	}
 }
 
 static void draw_map(const GameState *state)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+
 	/* 局内菜单暂停时冻结金币摆动、苔藓微光与孢子漂浮；使用视觉时钟保证恢复后相位连续 */
 	unsigned long now = visual_time_now(state);
 	double t = (double)(now % (unsigned long)COIN_SWING_PERIOD_MS) /
@@ -1644,9 +1718,9 @@ static void draw_map(const GameState *state)
 					sh_ry = 8 - (int)(lift * 2.0 + 0.5);
 				}
 
-				gfx_set_fill(COL_GROUND_SHADOW);
+				st_fill = COL_GROUND_SHADOW;
 				gfx_oval_fill(cx - sh_rx, cy + 30 - sh_ry,
-					cx + sh_rx, cy + 30 + sh_ry);
+					cx + sh_rx, cy + 30 + sh_ry, st_fill);
 				draw_item_icon(cx, draw_cy, item, 30, inow);
 			}
 		}
@@ -1660,8 +1734,8 @@ static void draw_map(const GameState *state)
 				int cx = c * CELL_SIZE + CELL_SIZE / 2;
 				int cy = r * CELL_SIZE + CELL_SIZE / 2;
 
-				gfx_set_fill(COL_GROUND_SHADOW);
-				gfx_oval_fill(cx - 22, cy + 24, cx + 22, cy + 36);
+				st_fill = COL_GROUND_SHADOW;
+				gfx_oval_fill(cx - 22, cy + 24, cx + 22, cy + 36, st_fill);
 				draw_coin_spin(cx, cy, 30, angle);
 			}
 		}
@@ -1766,6 +1840,8 @@ static int portal_sprite_hidden(int py)
 /* 绘制单个角色像素块：dx/dy 为屏幕像素偏移，朝右时水平镜像源坐标 */
 static void draw_sprite_pixel(int x0, int y0, int mirror, int sx, int sy, char ch, int dx, int dy)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+
 	int px, py;
 
 	if (ch == '.')
@@ -1775,8 +1851,8 @@ static void draw_sprite_pixel(int x0, int y0, int mirror, int sx, int sy, char c
 	py = y0 + sy * SPRITE_SCALE + dy;
 	if (portal_sprite_hidden(py))
 		return;
-	gfx_set_fill(sprite_color(ch));
-	gfx_box_fill(px, py, px + SPRITE_SCALE - 1, py + SPRITE_SCALE - 1);
+	st_fill = sprite_color(ch);
+	gfx_box_fill(px, py, px + SPRITE_SCALE - 1, py + SPRITE_SCALE - 1, st_fill);
 }
 
 /* 传送动画中角色的垂直偏移与门底裁剪位置 */
@@ -1848,6 +1924,10 @@ static double portal_anim_scale(const GameState *state, unsigned long now)
 /* 释放出的地面传送门：蓝/红椭圆旋涡，与背包里的传送门装置图标区分 */
 static void draw_portal_floor(int cx, int cy, double scale, int exit_side, unsigned long now)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+	Color st_line = { 0, 0, 0, 255 };
+	int st_width = 1;
+
 	Color dark, mid, rim, light, core;
 	int rx, ry, i;
 	double spin, pulse;
@@ -1875,36 +1955,36 @@ static void draw_portal_floor(int cx, int cy, double scale, int exit_side, unsig
 	if (rx < 2 || ry < 2)
 		return;
 
-	gfx_set_line_width(1);
-	gfx_set_fill(dark);
-	gfx_oval_fill(cx - rx - 6, cy - ry - 5, cx + rx + 6, cy + ry + 5);
-	gfx_oval_fill(cx - rx, cy - ry, cx + rx, cy + ry);
+	st_width = gfx_line_width(1);
+	st_fill = dark;
+	gfx_oval_fill(cx - rx - 6, cy - ry - 5, cx + rx + 6, cy + ry + 5, st_fill);
+	gfx_oval_fill(cx - rx, cy - ry, cx + rx, cy + ry, st_fill);
 
-	gfx_set_line_width(rx >= 26 ? 4 : 2);
-	gfx_set_line(rim);
-	gfx_oval_stroke(cx - rx, cy - ry, cx + rx, cy + ry);
+	st_width = gfx_line_width(rx >= 26 ? 4 : 2);
+	st_line = rim;
+	gfx_oval_stroke(cx - rx, cy - ry, cx + rx, cy + ry, st_width, st_line);
 
-	gfx_set_line_width(2);
-	gfx_set_line(mid);
-	gfx_oval_stroke(cx - rx * 3 / 4, cy - ry * 3 / 4, cx + rx * 3 / 4, cy + ry * 3 / 4);
+	st_width = gfx_line_width(2);
+	st_line = mid;
+	gfx_oval_stroke(cx - rx * 3 / 4, cy - ry * 3 / 4, cx + rx * 3 / 4, cy + ry * 3 / 4, st_width, st_line);
 
 	spin = (double)(now % 1000) / 1000.0 * 2.0 * COIN_PI;
 	if (exit_side)
 		spin = -spin;
-	gfx_set_line(light);
+	st_line = light;
 	gfx_arc_draw(cx - rx * 11 / 20, cy - ry * 11 / 20, cx + rx * 11 / 20, cy + ry * 11 / 20,
-		spin, spin + 1.2);
+		spin, spin + 1.2, st_width, st_line);
 	gfx_arc_draw(cx - rx * 3 / 5, cy - ry * 3 / 5, cx + rx * 3 / 5, cy + ry * 3 / 5,
-		spin + 2.1, spin + 3.3);
+		spin + 2.1, spin + 3.3, st_width, st_line);
 
 	pulse = 0.75 + 0.25 * sin((double)(now % 800) / 800.0 * 2.0 * COIN_PI);
 	crx = (int)(rx * 0.32 * pulse + 0.5);
 	cry = (int)(ry * 0.32 * pulse + 0.5);
 	if (crx >= 1 && cry >= 1) {
-		gfx_set_fill(mid);
-		gfx_oval_fill(cx - crx, cy - cry, cx + crx, cy + cry);
-		gfx_set_fill(light);
-		gfx_oval_fill(cx - crx / 2, cy - cry / 2, cx + crx / 2, cy + cry / 2);
+		st_fill = mid;
+		gfx_oval_fill(cx - crx, cy - cry, cx + crx, cy + cry, st_fill);
+		st_fill = light;
+		gfx_oval_fill(cx - crx / 2, cy - cry / 2, cx + crx / 2, cy + cry / 2, st_fill);
 	}
 
 	for (i = 0; i < 3; i++) {
@@ -1912,14 +1992,17 @@ static void draw_portal_floor(int cx, int cy, double scale, int exit_side, unsig
 		int px = cx + (int)(cos(ang) * rx * 0.82);
 		int py = cy + (int)(sin(ang) * ry * 0.82);
 
-		gfx_set_fill(core);
-		gfx_disc_fill(px, py, rx >= 30 ? 2 : 1);
+		st_fill = core;
+		gfx_disc_fill(px, py, rx >= 30 ? 2 : 1, st_fill);
 	}
 }
 
 /* 门体前沿高光弧，绘制在角色之上强化下沉/升起的遮挡关系 */
 static void draw_portal_front_rim(int cx, int cy, double scale, int exit_side)
 {
+	Color st_line = { 0, 0, 0, 255 };
+	int st_width = 1;
+
 	Color rim, light;
 	int rx, ry;
 
@@ -1937,13 +2020,13 @@ static void draw_portal_front_rim(int cx, int cy, double scale, int exit_side)
 	if (rx < 2 || ry < 2)
 		return;
 
-	gfx_set_line_width(rx >= 26 ? 4 : 2);
-	gfx_set_line(rim);
-	gfx_arc_draw(cx - rx, cy - ry, cx + rx, cy + ry, 0.0, COIN_PI);
-	gfx_set_line_width(2);
-	gfx_set_line(light);
+	st_width = gfx_line_width(rx >= 26 ? 4 : 2);
+	st_line = rim;
+	gfx_arc_draw(cx - rx, cy - ry, cx + rx, cy + ry, 0.0, COIN_PI, st_width, st_line);
+	st_width = gfx_line_width(2);
+	st_line = light;
 	gfx_arc_draw(cx - rx * 3 / 4, cy - ry * 3 / 4, cx + rx * 3 / 4, cy + ry * 3 / 4,
-		0.15, COIN_PI - 0.15);
+		0.15, COIN_PI - 0.15, st_width, st_line);
 }
 
 /* 角色精灵预烘焙：把 ASCII 像素图按朝向/眨眼/耳朵/尾巴变体烘焙成纹理，正常游玩每帧仅两次 DrawTexturePro；
@@ -2085,6 +2168,8 @@ static void ensure_player_sprites(void)
 static void draw_player_pixel_path(const char *const *sprite, int mirror,
 	int x0, int y0, int head_dy, int ear_dx, int tail_dx, int blinking)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+
 	int y, x;
 
 	for (y = 18; y < SPRITE_SIZE; y++) {
@@ -2107,9 +2192,9 @@ static void draw_player_pixel_path(const char *const *sprite, int mirror,
 		int gap_x = mirror ? base_px + SPRITE_SCALE - 1 : base_px;
 
 		if (!portal_sprite_hidden(y0 + 20 * SPRITE_SCALE)) {
-			gfx_set_fill(sprite_color('O'));
+			st_fill = sprite_color('O');
 			gfx_box_fill(gap_x, y0 + 20 * SPRITE_SCALE, gap_x,
-				y0 + 22 * SPRITE_SCALE + SPRITE_SCALE - 1);
+				y0 + 22 * SPRITE_SCALE + SPRITE_SCALE - 1, st_fill);
 		}
 	}
 	for (x = 0; x < SPRITE_SIZE; x++)
@@ -2142,6 +2227,8 @@ static void draw_player_pixel_path(const char *const *sprite, int mirror,
    身体与阴影固定，头部独立做待机呼吸与移动点头；附带眨眼、耳朵抖动、侧面尾巴摆动与阴影呼吸 */
 static void draw_player(const GameState *state)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+
 	const char *const *sprite;
 	int mirror = 0;
 	unsigned long now = anim_time_now(state);
@@ -2207,13 +2294,13 @@ static void draw_player(const GameState *state)
 		sw = (int)(36.0 * remain + 0.5);
 		sh = (int)(9.0 * remain + 0.5);
 		if (sw >= 2) {
-			gfx_set_fill(COL_GROUND_SHADOW);
-			gfx_oval_fill(pcx - sw, base_pcy + 39 - sh, pcx + sw, base_pcy + 39 + sh);
+			st_fill = COL_GROUND_SHADOW;
+			gfx_oval_fill(pcx - sw, base_pcy + 39 - sh, pcx + sw, base_pcy + 39 + sh, st_fill);
 		}
 	} else {
-		gfx_set_fill(COL_GROUND_SHADOW);
+		st_fill = COL_GROUND_SHADOW;
 		gfx_oval_fill(pcx - shadow_w, pcy + 39 - shadow_h,
-			pcx + shadow_w, pcy + 39 + shadow_h);
+			pcx + shadow_w, pcy + 39 + shadow_h, st_fill);
 	}
 
 	s_portal_clip_mode = portal_clip;
@@ -2264,10 +2351,14 @@ static void draw_player(const GameState *state)
 static void draw_round_box(int left, int top, int right, int bottom, int radius,
 	Color bg, Color border)
 {
-	gfx_set_fill(bg);
-	gfx_set_line(border);
-	gfx_set_line_width(1);
-	gfx_round_box_fill(left, top, right, bottom, radius * 2, radius * 2);
+	Color st_fill = { 0, 0, 0, 255 };
+	Color st_line = { 0, 0, 0, 255 };
+	int st_width = 1;
+
+	st_fill = bg;
+	st_line = border;
+	st_width = gfx_line_width(1);
+	gfx_round_box_fill(left, top, right, bottom, radius * 2, radius * 2, st_fill);
 }
 
 /* 右上角气泡 HUD：步数、金币收集、当前坐标竖排右对齐 */
@@ -2303,6 +2394,8 @@ static int hud_bubble_width(const char *label, const char *value, int show_coin)
 static void draw_hud_bubble(int top, int width, const char *label,
 	const char *value, int show_coin)
 {
+	Color st_tcolor = { 255, 255, 255, 255 };
+
 	int right = WIN_W - HUD_MARGIN_RIGHT;
 	int left = right - width;
 	int cy = top + HUD_HEIGHT / 2;
@@ -2322,8 +2415,8 @@ static void draw_hud_bubble(int top, int width, const char *label,
 	x = left + HUD_PAD_X;
 
 	ui_font(18, FW_NORMAL);
-	gfx_set_text_color(COL_TEXT_DIM);
-	gfx_text_out(x, cy - label_h / 2, label);
+	st_tcolor = COL_TEXT_DIM;
+	gfx_text_out(x, cy - label_h / 2, label, st_tcolor);
 	x += label_w + HUD_ITEM_GAP;
 
 	if (show_coin) {
@@ -2332,8 +2425,8 @@ static void draw_hud_bubble(int top, int width, const char *label,
 	}
 
 	ui_font(22, FW_BOLD);
-	gfx_set_text_color(COL_TEXT);
-	gfx_text_out(x, cy - value_h / 2, value);
+	st_tcolor = COL_TEXT;
+	gfx_text_out(x, cy - value_h / 2, value, st_tcolor);
 }
 
 static void draw_hud(const GameState *state)
@@ -2371,6 +2464,9 @@ int play_menu_hit(int mx, int my)
 
 static void draw_play_menu_button(const GameState *state)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+	Color st_line = { 0, 0, 0, 255 };
+
 	int hover = state->play_menu_hover;
 	int i;
 
@@ -2379,18 +2475,20 @@ static void draw_play_menu_button(const GameState *state)
 		12, hover ? COL_RGB(36, 86, 120) : COL_UI_BG,
 		hover ? COL_ACCENT : COL_UI_BORDER);
 
-	gfx_set_fill(hover ? COL_RGB(240, 250, 255) : COL_TEXT_DIM);
-	gfx_set_line(hover ? COL_RGB(240, 250, 255) : COL_TEXT_DIM);
+	st_fill = hover ? COL_RGB(240, 250, 255) : COL_TEXT_DIM;
+	st_line = hover ? COL_RGB(240, 250, 255) : COL_TEXT_DIM;
 	for (i = 0; i < 3; i++) {
 		int top = PLAY_MENU_Y + 12 + i * 10;
 
-		gfx_round_box_fill(PLAY_MENU_X + 13, top, PLAY_MENU_X + 35, top + 3, 4, 4);
+		gfx_round_box_fill(PLAY_MENU_X + 13, top, PLAY_MENU_X + 35, top + 3, 4, 4, st_fill);
 	}
 }
 
 /* 站在道具格上时提示拾取；尝试拾取而背包已满时短暂提示 */
 static void draw_prompt(const GameState *state)
 {
+	Color st_tcolor = { 255, 255, 255, 255 };
+
 	const char *text = NULL;
 	int full = 0;
 	int pcx = WIN_W / 2;
@@ -2422,8 +2520,8 @@ static void draw_prompt(const GameState *state)
 		by = WIN_H - 4 - th - 10;
 
 	draw_round_box(bx, by, bx + tw + 20, by + th + 10, 8, COL_UI_BG, COL_UI_BORDER);
-	gfx_set_text_color(full ? COL_WARN : COL_TEXT);
-	gfx_text_out(bx + 10, by + 5, text);
+	st_tcolor = full ? COL_WARN : COL_TEXT;
+	gfx_text_out(bx + 10, by + 5, text, st_tcolor);
 }
 
 /* 背包内有道具时，屏幕底部居中提示按住 Tab 呼出背包 */
@@ -2442,6 +2540,8 @@ static int backpack_has_item(const GameState *state)
 
 static void draw_tab_hint(const GameState *state)
 {
+	Color st_tcolor = { 255, 255, 255, 255 };
+
 	const char *pre = "按住";
 	const char *key = "Tab";
 	const char *post = "打开背包";
@@ -2478,23 +2578,28 @@ static void draw_tab_hint(const GameState *state)
 
 	cy = by + box_h / 2;
 	x = bx + 14;
-	gfx_set_text_color(COL_TEXT_DIM);
-	gfx_text_out(x, cy - pre_h / 2, pre);
+	st_tcolor = COL_TEXT_DIM;
+	gfx_text_out(x, cy - pre_h / 2, pre, st_tcolor);
 	x += pre_w + 8;
 
 	draw_round_box(x, cy - key_box_h / 2, x + key_box_w - 1,
 		cy - key_box_h / 2 + key_box_h - 1, 6, COL_RGB(36, 48, 66), COL_ACCENT);
-	gfx_set_text_color(COL_ACCENT);
-	gfx_text_out(x + (key_box_w - key_w) / 2, cy - key_h / 2, key);
+	st_tcolor = COL_ACCENT;
+	gfx_text_out(x + (key_box_w - key_w) / 2, cy - key_h / 2, key, st_tcolor);
 	x += key_box_w + 8;
 
-	gfx_set_text_color(COL_TEXT);
-	gfx_text_out(x, cy - post_h / 2, post);
+	st_tcolor = COL_TEXT;
+	gfx_text_out(x, cy - post_h / 2, post, st_tcolor);
 }
 
 /* 传送门选点状态：高亮 5x5 内合法落点与当前悬停格 */
 static void draw_portal_overlay(const GameState *state)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+	Color st_line = { 0, 0, 0, 255 };
+	int st_width = 1;
+	Color st_tcolor = { 255, 255, 255, 255 };
+
 	const char *tip = "选择传送位置：左键确认，右键取消";
 	int dr, dc;
 	int tw, th, bx, by;
@@ -2513,19 +2618,19 @@ static void draw_portal_overlay(const GameState *state)
 			x = c * CELL_SIZE;
 			y = r * CELL_SIZE;
 			if (c == state->portal_hover_col && r == state->portal_hover_row) {
-				gfx_set_line_width(5);
-				gfx_set_line(COL_ACCENT);
-				gfx_box_stroke(x + 8, y + 8, x + CELL_SIZE - 9, y + CELL_SIZE - 9);
-				gfx_set_fill(COL_ACCENT);
-				gfx_box_fill(x + 8, y + 8, x + 17, y + 17);
-				gfx_box_fill(x + CELL_SIZE - 18, y + 8, x + CELL_SIZE - 9, y + 17);
-				gfx_box_fill(x + 8, y + CELL_SIZE - 18, x + 17, y + CELL_SIZE - 9);
+				st_width = gfx_line_width(5);
+				st_line = COL_ACCENT;
+				gfx_box_stroke(x + 8, y + 8, x + CELL_SIZE - 9, y + CELL_SIZE - 9, st_width, st_line);
+				st_fill = COL_ACCENT;
+				gfx_box_fill(x + 8, y + 8, x + 17, y + 17, st_fill);
+				gfx_box_fill(x + CELL_SIZE - 18, y + 8, x + CELL_SIZE - 9, y + 17, st_fill);
+				gfx_box_fill(x + 8, y + CELL_SIZE - 18, x + 17, y + CELL_SIZE - 9, st_fill);
 				gfx_box_fill(x + CELL_SIZE - 18, y + CELL_SIZE - 18,
-					x + CELL_SIZE - 9, y + CELL_SIZE - 9);
+					x + CELL_SIZE - 9, y + CELL_SIZE - 9, st_fill);
 			} else {
-				gfx_set_line_width(2);
-				gfx_set_line(COL_RGB(70, 150, 190));
-				gfx_box_stroke(x + 10, y + 10, x + CELL_SIZE - 11, y + CELL_SIZE - 11);
+				st_width = gfx_line_width(2);
+				st_line = COL_RGB(70, 150, 190);
+				gfx_box_stroke(x + 10, y + 10, x + CELL_SIZE - 11, y + CELL_SIZE - 11, st_width, st_line);
 			}
 		}
 	EndMode2D();
@@ -2536,16 +2641,21 @@ static void draw_portal_overlay(const GameState *state)
 	bx = WIN_W / 2 - tw / 2 - 18;
 	by = 14;
 	draw_round_box(bx, by, bx + tw + 36, by + th + 16, 10, COL_UI_BG, COL_ACCENT);
-	gfx_set_line(COL_ACCENT);
-	gfx_set_line_width(2);
-	gfx_round_box_stroke(bx, by, bx + tw + 36, by + th + 16, 20, 20);
-	gfx_set_text_color(COL_TEXT);
-	gfx_text_out(bx + 18, by + 8, tip);
+	st_line = COL_ACCENT;
+	st_width = gfx_line_width(2);
+	gfx_round_box_stroke(bx, by, bx + tw + 36, by + th + 16, 20, 20, st_width, st_line);
+	st_tcolor = COL_TEXT;
+	gfx_text_out(bx + 18, by + 8, tip, st_tcolor);
 }
 
 /* 屏幕中心固定的 6 槽圆环背包，内容保持彩色；整体按动画进度从中心放大 / 缩回 */
 static void draw_backpack_ring(const GameState *state)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+	Color st_line = { 0, 0, 0, 255 };
+	int st_width = 1;
+	Color st_tcolor = { 255, 255, 255, 255 };
+
 	const char *tip = "左键使用 · 右键丢弃 · 松开 Tab 关闭";
 	double p = ring_anim_progress(state);
 	unsigned long now = visual_time_now(state);
@@ -2560,9 +2670,9 @@ static void draw_backpack_ring(const GameState *state)
 
 	ring_r = (int)(RING_RADIUS * p + 0.5);
 	if (ring_r >= 1) {
-		gfx_set_line_width(3);
-		gfx_set_line(COL_RGB(78, 86, 108));
-		gfx_disc_stroke(pcx, pcy, ring_r);
+		st_width = gfx_line_width(3);
+		st_line = COL_RGB(78, 86, 108);
+		gfx_disc_stroke(pcx, pcy, ring_r, st_width, st_line);
 	}
 
 	for (i = 0; i < BACKPACK_SLOTS; i++) {
@@ -2579,14 +2689,14 @@ static void draw_backpack_ring(const GameState *state)
 		if (half < 1)
 			continue;
 
-		gfx_set_fill(COL_RGB(10, 11, 15));
-		gfx_box_fill(sx - half + shx, sy - half + shy, sx + half + shx, sy + half + shy);
+		st_fill = COL_RGB(10, 11, 15);
+		gfx_box_fill(sx - half + shx, sy - half + shy, sx + half + shx, sy + half + shy, st_fill);
 
-		gfx_set_fill(selected ? COL_RGB(40, 74, 96) : COL_RGB(28, 31, 40));
-		gfx_box_fill(sx - half, sy - half, sx + half, sy + half);
-		gfx_set_line(selected ? COL_ACCENT : COL_RGB(70, 76, 94));
-		gfx_set_line_width(selected ? 3 : 1);
-		gfx_box_stroke(sx - half, sy - half, sx + half, sy + half);
+		st_fill = selected ? COL_RGB(40, 74, 96) : COL_RGB(28, 31, 40);
+		gfx_box_fill(sx - half, sy - half, sx + half, sy + half, st_fill);
+		st_line = selected ? COL_ACCENT : COL_RGB(70, 76, 94);
+		st_width = gfx_line_width(selected ? 3 : 1);
+		gfx_box_stroke(sx - half, sy - half, sx + half, sy + half, st_width, st_line);
 
 		if (state->backpack[i] != ITEM_NONE) {
 			int ir = (int)(14.0 * p + 0.5);
@@ -2601,9 +2711,9 @@ static void draw_backpack_ring(const GameState *state)
 			int dot = (int)(5.0 * p + 0.5);
 
 			if (dot >= 1) {
-				gfx_set_line(COL_RGB(62, 68, 84));
-				gfx_set_line_width(1);
-				gfx_disc_stroke(sx, sy, dot);
+				st_line = COL_RGB(62, 68, 84);
+				st_width = gfx_line_width(1);
+				gfx_disc_stroke(sx, sy, dot, st_width, st_line);
 			}
 		}
 	}
@@ -2617,8 +2727,8 @@ static void draw_backpack_ring(const GameState *state)
 	bx = WIN_W / 2 - tw / 2 - 14;
 	by = WIN_H - th - 26;
 	draw_round_box(bx, by, bx + tw + 28, by + th + 12, 8, COL_UI_BG, COL_UI_BORDER);
-	gfx_set_text_color(COL_TEXT);
-	gfx_text_out(bx + 14, by + 6, tip);
+	st_tcolor = COL_TEXT;
+	gfx_text_out(bx + 14, by + 6, tip, st_tcolor);
 }
 
 static void get_cursor_client(int *mx, int *my)
@@ -2638,39 +2748,31 @@ static int wrap_text(const char *text, int max_width, char lines[][128], int max
 
 	cur[0] = '\0';
 	while (*p != '\0' && count < max_lines) {
-		char ch[3];
-		int clen;
-		unsigned char uc = (unsigned char)*p;
+		int clen = 0;
+		int cp = GetCodepointNext(p, &clen);
+		char ch[5];
 
-		if (uc < 0x80) {
-			ch[0] = *p;
-			ch[1] = '\0';
-			clen = 1;
-		} else {
-			ch[0] = p[0];
-			ch[1] = (p[1] != '\0') ? p[1] : '\0';
-			ch[2] = '\0';
-			clen = (p[1] != '\0') ? 2 : 1;
-		}
-
+		(void)cp;
+		if (clen <= 0 || clen > 4)
+			break;
 		if (cur_len + clen >= (int)sizeof(cur))
 			break;
+		memcpy(ch, p, (size_t)clen);
+		ch[clen] = '\0';
+		memcpy(cur + cur_len, ch, (size_t)clen);
+		cur_len += clen;
+		cur[cur_len] = '\0';
 
-		cur[cur_len] = ch[0];
-		if (clen == 2)
-			cur[cur_len + 1] = ch[1];
-		cur[cur_len + clen] = '\0';
-
-		if (gfx_text_width(cur) > max_width && cur_len > 0) {
+		if (gfx_text_width(cur) > max_width && cur_len > clen) {
+			cur_len -= clen;
 			cur[cur_len] = '\0';
 			strcpy(lines[count], cur);
 			count++;
 			if (count >= max_lines)
 				break;
-			strcpy(cur, ch);
+			memcpy(cur, ch, (size_t)clen);
 			cur_len = clen;
-		} else {
-			cur_len += clen;
+			cur[cur_len] = '\0';
 		}
 		p += clen;
 	}
@@ -2686,6 +2788,8 @@ static int wrap_text(const char *text, int max_width, char lines[][128], int max
 /* 圆环背包悬停非空槽位时，跟随鼠标显示道具名称与介绍 */
 static void draw_tooltip(const GameState *state)
 {
+	Color st_tcolor = { 255, 255, 255, 255 };
+
 	const char *title;
 	const char *body;
 	char extra[64];
@@ -2763,14 +2867,14 @@ static void draw_tooltip(const GameState *state)
 
 	ty = y + pad;
 	ui_font(18, FW_BOLD);
-	gfx_set_text_color(COL_TITLE);
-	gfx_text_out(x + pad, ty, title);
+	st_tcolor = COL_TITLE;
+	gfx_text_out(x + pad, ty, title, st_tcolor);
 	ty += title_h + gap_title_body;
 
 	ui_font(18, FW_NORMAL);
-	gfx_set_text_color(COL_TEXT);
+	st_tcolor = COL_TEXT;
 	for (i = 0; i < line_count; i++) {
-		gfx_text_out(x + pad, ty, lines[i]);
+		gfx_text_out(x + pad, ty, lines[i], st_tcolor);
 		ty += line_h;
 		if (i + 1 < line_count)
 			ty += line_gap;
@@ -2778,7 +2882,7 @@ static void draw_tooltip(const GameState *state)
 	if (extra_count > 0) {
 		ty += gap_extra;
 		for (i = 0; i < extra_count; i++) {
-			gfx_text_out(x + pad, ty, extra_lines[i]);
+			gfx_text_out(x + pad, ty, extra_lines[i], st_tcolor);
 			ty += line_h;
 			if (i + 1 < extra_count)
 				ty += line_gap;
@@ -3229,15 +3333,16 @@ static void px_shape(int x, int y, int w, int h, Color col)
 {
 	if (w < 16 || h < 16)
 		return;
-	gfx_set_fill(col);
-	gfx_box_fill(x + 8, y, x + w - 9, y + h - 1);
-	gfx_box_fill(x + 4, y + 4, x + w - 5, y + h - 5);
-	gfx_box_fill(x, y + 8, x + w - 1, y + h - 9);
+	gfx_box_fill(x + 8, y, x + w - 9, y + h - 1, col);
+	gfx_box_fill(x + 4, y + 4, x + w - 5, y + h - 5, col);
+	gfx_box_fill(x, y + 8, x + w - 1, y + h - 9, col);
 }
 
 /* 像素苔藓簇：在给定矩形内按确定性散落若干 4px 苔藓块 */
 static void px_moss_cluster(int x0, int y0, int w, int h, int count, unsigned int seed)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+
 	int cols = w / TILE_PX;
 	int rows = h / TILE_PX;
 	int i;
@@ -3257,49 +3362,53 @@ static void px_moss_cluster(int x0, int y0, int w, int h, int count, unsigned in
 			col = COL_MOSS_MID;
 		else
 			col = COL_MOSS_DARK;
-		gfx_set_fill(col);
+		st_fill = col;
 		gfx_box_fill(x0 + cx * TILE_PX, y0 + cy * TILE_PX,
-			x0 + cx * TILE_PX + TILE_PX - 1, y0 + cy * TILE_PX + TILE_PX - 1);
+			x0 + cx * TILE_PX + TILE_PX - 1, y0 + cy * TILE_PX + TILE_PX - 1, st_fill);
 	}
 }
 
 /* 四角像素括号，用于选中态强调 */
 static void px_corner_brackets(int x, int y, int w, int h, int inset, Color col)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+
 	int l = x + inset;
 	int r = x + w - inset - 1;
 	int t = y + inset;
 	int b = y + h - inset - 1;
 
-	gfx_set_fill(col);
-	gfx_box_fill(l, t, l + 11, t + 3);
-	gfx_box_fill(l, t, l + 3, t + 11);
-	gfx_box_fill(r - 11, t, r, t + 3);
-	gfx_box_fill(r - 3, t, r, t + 11);
-	gfx_box_fill(l, b - 3, l + 11, b);
-	gfx_box_fill(l, b - 11, l + 3, b);
-	gfx_box_fill(r - 11, b - 3, r, b);
-	gfx_box_fill(r - 3, b - 11, r, b);
+	st_fill = col;
+	gfx_box_fill(l, t, l + 11, t + 3, st_fill);
+	gfx_box_fill(l, t, l + 3, t + 11, st_fill);
+	gfx_box_fill(r - 11, t, r, t + 3, st_fill);
+	gfx_box_fill(r - 3, t, r, t + 11, st_fill);
+	gfx_box_fill(l, b - 3, l + 11, b, st_fill);
+	gfx_box_fill(l, b - 11, l + 3, b, st_fill);
+	gfx_box_fill(r - 11, b - 3, r, b, st_fill);
+	gfx_box_fill(r - 3, b - 11, r, b, st_fill);
 }
 
 /* 像素面板：硬阴影、双层描边、顶部阶梯强调条与角落苔藓 */
 static void px_panel(int x, int y, int w, int h, Color bg, Color border,
 	Color accent, Color hi, int moss)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+
 	px_shape(x + 6, y + 6, w, h, COL_UI_SHADOW);
 	px_shape(x, y, w, h, border);
 	px_shape(x + 4, y + 4, w - 8, h - 8, bg);
 
 	/* 内层上沿与左沿高光，模拟受光石面 */
-	gfx_set_fill(hi);
-	gfx_box_fill(x + 8, y + 4, x + w - 9, y + 7);
-	gfx_box_fill(x + 4, y + 8, x + 7, y + h - 9);
+	st_fill = hi;
+	gfx_box_fill(x + 8, y + 4, x + w - 9, y + 7, st_fill);
+	gfx_box_fill(x + 4, y + 8, x + 7, y + h - 9, st_fill);
 
 	/* 顶部强调条：两端各缩进一级，与切角呼应 */
-	gfx_set_fill(accent);
-	gfx_box_fill(x + 12, y, x + w - 13, y + 3);
-	gfx_box_fill(x + 8, y + 4, x + 11, y + 7);
-	gfx_box_fill(x + w - 12, y + 4, x + w - 9, y + 7);
+	st_fill = accent;
+	gfx_box_fill(x + 12, y, x + w - 13, y + 3, st_fill);
+	gfx_box_fill(x + 8, y + 4, x + 11, y + 7, st_fill);
+	gfx_box_fill(x + w - 12, y + 4, x + w - 9, y + 7, st_fill);
 
 	if (moss) {
 		px_moss_cluster(x + 8, y + h - 24, 64, 16, 5,
@@ -3312,19 +3421,24 @@ static void px_panel(int x, int y, int w, int h, Color bg, Color border,
 /* 像素箭头：指向左/右的阶梯尖角，用于选中按钮两侧 */
 static void px_chevron(int x, int cy, int dir, Color col)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+
 	int i;
 
-	gfx_set_fill(col);
+	st_fill = col;
 	for (i = 0; i < 3; i++) {
 		int bx = (dir < 0) ? x + i * 4 : x + (2 - i) * 4;
 		int hgt = 4 + i * 8;
 
-		gfx_box_fill(bx, cy - hgt / 2, bx + 3, cy + hgt / 2 - 1);
+		gfx_box_fill(bx, cy - hgt / 2, bx + 3, cy + hgt / 2 - 1, st_fill);
 	}
 }
 
 static void draw_button(int x, int y, int w, int h, const char *label, int selected, int enabled)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+	Color st_tcolor = { 255, 255, 255, 255 };
+
 	Color bg, border, hi, bar, fg;
 
 	if (!enabled) {
@@ -3355,14 +3469,14 @@ static void draw_button(int x, int y, int w, int h, const char *label, int selec
 	px_shape(x, y, w, h, border);
 	px_shape(x + 4, y + 4, w - 8, h - 8, bg);
 
-	gfx_set_fill(hi);
-	gfx_box_fill(x + 8, y + 4, x + w - 9, y + 7);
-	gfx_box_fill(x + 4, y + 8, x + 7, y + h - 9);
+	st_fill = hi;
+	gfx_box_fill(x + 8, y + 4, x + w - 9, y + 7, st_fill);
+	gfx_box_fill(x + 4, y + 8, x + 7, y + h - 9, st_fill);
 
-	gfx_set_fill(bar);
-	gfx_box_fill(x + 12, y, x + w - 13, y + 3);
-	gfx_box_fill(x + 8, y + 4, x + 11, y + 7);
-	gfx_box_fill(x + w - 12, y + 4, x + w - 9, y + 7);
+	st_fill = bar;
+	gfx_box_fill(x + 12, y, x + w - 13, y + 3, st_fill);
+	gfx_box_fill(x + 8, y + 4, x + 11, y + 7, st_fill);
+	gfx_box_fill(x + w - 12, y + 4, x + w - 9, y + 7, st_fill);
 
 	ui_font(24, FW_BOLD);
 	{
@@ -3370,11 +3484,11 @@ static void draw_button(int x, int y, int w, int h, const char *label, int selec
 		int ty = y + (h - gfx_text_height(label)) / 2;
 
 		if (enabled) {
-			gfx_set_text_color(COL_RGB(8, 12, 18));
-			gfx_text_out(tx + 2, ty + 2, label);
+			st_tcolor = COL_RGB(8, 12, 18);
+			gfx_text_out(tx + 2, ty + 2, label, st_tcolor);
 		}
-		gfx_set_text_color(fg);
-		gfx_text_out(tx, ty, label);
+		st_tcolor = fg;
+		gfx_text_out(tx, ty, label, st_tcolor);
 	}
 
 	if (enabled && selected) {
@@ -3428,11 +3542,13 @@ static int s_splash_glow_y[SPLASH_GLOW_MAX];
 /* 在背景工作图像内按逻辑像素（4x4）填充矩形 */
 static void bg_px(int lx, int ly, int lw, int lh, Color col)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+
 	if (lw <= 0 || lh <= 0)
 		return;
-	gfx_set_fill(col);
+	st_fill = col;
 	gfx_box_fill(lx * TILE_PX, ly * TILE_PX,
-		(lx + lw) * TILE_PX - 1, (ly + lh) * TILE_PX - 1);
+		(lx + lw) * TILE_PX - 1, (ly + lh) * TILE_PX - 1, st_fill);
 }
 
 static void bg_glow_add(int lx, int ly)
@@ -3924,6 +4040,8 @@ static void bg_draw_magnet(int cx, int cy, int r)
 
 static void ensure_splash_bg(void)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+
 	RenderTexture2D scratch;
 	Image img;
 
@@ -3942,11 +4060,11 @@ static void ensure_splash_bg(void)
 	splash_build_floor();
 
 	/* 装饰：主角、吸铁石阴影、金币与传送门融入遗迹场景 */
-	gfx_set_fill(COL_GROUND_SHADOW);
-	gfx_oval_fill(140, 604, 220, 620);
+	st_fill = COL_GROUND_SHADOW;
+	gfx_oval_fill(140, 604, 220, 620, st_fill);
 	draw_sprite_static(130, 505, SPRITE_FRONT, 0);
-	gfx_set_fill(COL_GROUND_SHADOW);
-	gfx_oval_fill(1046, 582, 1146, 600);
+	st_fill = COL_GROUND_SHADOW;
+	gfx_oval_fill(1046, 582, 1146, 600, st_fill);
 
 	bg_draw_coin(SPLASH_COIN_LX, SPLASH_COIN_LY, 11);
 	bg_draw_portal(SPLASH_PORTAL_LX, SPLASH_PORTAL_LY, 12);
@@ -3969,6 +4087,8 @@ static void ensure_splash_bg(void)
 /* 开屏动态层：苔藓微光、全屏漂浮孢子、传送门旋涡光点与金币闪光 */
 static void draw_splash_motion(unsigned long now)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+
 	double sec = (double)(now % 1000000) / 1000.0;
 	int i;
 
@@ -3980,8 +4100,8 @@ static void draw_splash_motion(unsigned long now)
 		int x = s_splash_glow_x[i] * TILE_PX;
 		int y = s_splash_glow_y[i] * TILE_PX;
 
-		gfx_set_fill(col);
-		gfx_box_fill(x, y, x + TILE_PX - 1, y + TILE_PX - 1);
+		st_fill = col;
+		gfx_box_fill(x, y, x + TILE_PX - 1, y + TILE_PX - 1, st_fill);
 	}
 
 	for (i = 0; i < 26; i++) {
@@ -4002,11 +4122,11 @@ static void draw_splash_motion(unsigned long now)
 			py += WIN_H;
 		x = (int)px / TILE_PX * TILE_PX;
 		y = (int)py / TILE_PX * TILE_PX;
-		gfx_set_fill(mix_color(COL_MOSS_DARK, COL_MOSS_GLOW, 0.16 + 0.34 * tw));
+		st_fill = mix_color(COL_MOSS_DARK, COL_MOSS_GLOW, 0.16 + 0.34 * tw);
 		if (i % 5 == 0)
-			gfx_box_fill(x, y, x + 7, y + 7);
+			gfx_box_fill(x, y, x + 7, y + 7, st_fill);
 		else
-			gfx_box_fill(x, y, x + 3, y + 3);
+			gfx_box_fill(x, y, x + 3, y + 3, st_fill);
 	}
 
 	for (i = 0; i < 4; i++) {
@@ -4016,8 +4136,8 @@ static void draw_splash_motion(unsigned long now)
 
 		gx = gx / TILE_PX * TILE_PX;
 		gy = gy / TILE_PX * TILE_PX;
-		gfx_set_fill(COL_ITEM_PORTAL_LIGHT);
-		gfx_box_fill(gx, gy, gx + 3, gy + 3);
+		st_fill = COL_ITEM_PORTAL_LIGHT;
+		gfx_box_fill(gx, gy, gx + 3, gy + 3, st_fill);
 	}
 
 	{
@@ -4027,8 +4147,8 @@ static void draw_splash_motion(unsigned long now)
 			int gx = SPLASH_COIN_LX * TILE_PX - 32;
 			int gy = SPLASH_COIN_LY * TILE_PX - 32;
 
-			gfx_set_fill(mix_color(COL_COIN, COL_RGB(255, 255, 255), 0.4 + 0.5 * tw));
-			gfx_box_fill(gx, gy, gx + 7, gy + 7);
+			st_fill = mix_color(COL_COIN, COL_RGB(255, 255, 255), 0.4 + 0.5 * tw);
+			gfx_box_fill(gx, gy, gx + 7, gy + 7, st_fill);
 		}
 	}
 }
@@ -4063,6 +4183,9 @@ int splash_hit_button(int mx, int my)
 
 static void draw_splash(const GameState *state)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+	Color st_tcolor = { 255, 255, 255, 255 };
+
 	int i;
 	int btn_x, btn_y, btn_w, btn_h;
 	int cx = WIN_W / 2;
@@ -4074,28 +4197,28 @@ static void draw_splash(const GameState *state)
 
 	/* 主标题：像素硬阴影 + 亮色文字，叠在拱门深色石室前 */
 	ui_font(72, FW_BOLD);
-	gfx_set_text_color(COL_RGB(8, 12, 18));
-	text_center(cx + 4, 110, "探路者：最短路径");
-	gfx_set_text_color(COL_TITLE);
-	text_center(cx, 106, "探路者：最短路径");
+	st_tcolor = COL_RGB(8, 12, 18);
+	text_center(cx + 4, 110, "探路者：最短路径", st_tcolor);
+	st_tcolor = COL_TITLE;
+	text_center(cx, 106, "探路者：最短路径", st_tcolor);
 
 	/* 像素强调条：中段亮青、两端阶梯收窄并点缀苔藓绿像素 */
-	gfx_set_fill(COL_ACCENT);
-	gfx_box_fill(cx - 132, 204, cx + 132, 207);
-	gfx_set_fill(COL_RGB(150, 232, 255));
-	gfx_box_fill(cx - 116, 204, cx + 116, 207);
-	gfx_set_fill(COL_ACCENT);
-	gfx_box_fill(cx - 144, 208, cx - 132, 211);
-	gfx_box_fill(cx + 133, 208, cx + 144, 211);
-	gfx_set_fill(COL_MOSS_GLOW);
-	gfx_box_fill(cx - 156, 208, cx - 148, 211);
-	gfx_box_fill(cx + 149, 208, cx + 156, 211);
+	st_fill = COL_ACCENT;
+	gfx_box_fill(cx - 132, 204, cx + 132, 207, st_fill);
+	st_fill = COL_RGB(150, 232, 255);
+	gfx_box_fill(cx - 116, 204, cx + 116, 207, st_fill);
+	st_fill = COL_ACCENT;
+	gfx_box_fill(cx - 144, 208, cx - 132, 211, st_fill);
+	gfx_box_fill(cx + 133, 208, cx + 144, 211, st_fill);
+	st_fill = COL_MOSS_GLOW;
+	gfx_box_fill(cx - 156, 208, cx - 148, 211, st_fill);
+	gfx_box_fill(cx + 149, 208, cx + 156, 211, st_fill);
 
 	ui_font(24, FW_NORMAL);
-	gfx_set_text_color(COL_RGB(8, 12, 18));
-	text_center(cx + 2, 234, "收集金币与道具，找到通往终点的最短路径");
-	gfx_set_text_color(COL_RGB(168, 180, 200));
-	text_center(cx, 232, "收集金币与道具，找到通往终点的最短路径");
+	st_tcolor = COL_RGB(8, 12, 18);
+	text_center(cx + 2, 234, "收集金币与道具，找到通往终点的最短路径", st_tcolor);
+	st_tcolor = COL_RGB(168, 180, 200);
+	text_center(cx, 232, "收集金币与道具，找到通往终点的最短路径", st_tcolor);
 
 	for (i = 0; i < 2; i++) {
 		splash_button_rect(i, &btn_x, &btn_y, &btn_w, &btn_h);
@@ -4287,6 +4410,8 @@ int level_select_scrollbar_row(const GameState *state, int my, int grab)
 /* 像素挂锁：4px 网格的锁梁与锁体，锁芯空洞透出深色 */
 static void draw_lock_icon(int cx, int cy, Color color)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+
 	static const char *const rows[10] = {
 		"...XXXXX...",
 		"..XX...XX..",
@@ -4313,14 +4438,17 @@ static void draw_lock_icon(int cx, int cy, Color color)
 				col = COL_RGB(24, 28, 38);
 			else
 				continue;
-			gfx_set_fill(col);
+			st_fill = col;
 			gfx_box_fill(x0 + x * 4, y0 + y * 4,
-				x0 + x * 4 + 3, y0 + y * 4 + 3);
+				x0 + x * 4 + 3, y0 + y * 4 + 3, st_fill);
 		}
 }
 
 static void draw_level_card(const GameState *state, int index)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+	Color st_tcolor = { 255, 255, 255, 255 };
+
 	CardRect rc;
 	const LevelInfo *lv = &state->levels[index];
 	int selected = (state->select_choice == index);
@@ -4352,14 +4480,14 @@ static void draw_level_card(const GameState *state, int index)
 	px_shape(rc.x, rc.y, rc.w, rc.h, border);
 	px_shape(rc.x + 4, rc.y + 4, rc.w - 8, rc.h - 8, bg);
 
-	gfx_set_fill(hi);
-	gfx_box_fill(rc.x + 8, rc.y + 4, rc.x + rc.w - 9, rc.y + 7);
-	gfx_box_fill(rc.x + 4, rc.y + 8, rc.x + 7, rc.y + rc.h - 9);
+	st_fill = hi;
+	gfx_box_fill(rc.x + 8, rc.y + 4, rc.x + rc.w - 9, rc.y + 7, st_fill);
+	gfx_box_fill(rc.x + 4, rc.y + 8, rc.x + 7, rc.y + rc.h - 9, st_fill);
 
-	gfx_set_fill(accent);
-	gfx_box_fill(rc.x + 12, rc.y, rc.x + rc.w - 13, rc.y + 3);
-	gfx_box_fill(rc.x + 8, rc.y + 4, rc.x + 11, rc.y + 7);
-	gfx_box_fill(rc.x + rc.w - 12, rc.y + 4, rc.x + rc.w - 9, rc.y + 7);
+	st_fill = accent;
+	gfx_box_fill(rc.x + 12, rc.y, rc.x + rc.w - 13, rc.y + 3, st_fill);
+	gfx_box_fill(rc.x + 8, rc.y + 4, rc.x + 11, rc.y + 7, st_fill);
+	gfx_box_fill(rc.x + rc.w - 12, rc.y + 4, rc.x + rc.w - 9, rc.y + 7, st_fill);
 
 	if (selected && lv->unlocked)
 		px_corner_brackets(rc.x, rc.y, rc.w, rc.h, 12, COL_RGB(190, 240, 255));
@@ -4377,47 +4505,50 @@ static void draw_level_card(const GameState *state, int index)
 
 	snprintf(buf, sizeof(buf), "第 %d 关", lv->id);
 	ui_font(17, FW_NORMAL);
-	gfx_set_text_color(lv->unlocked ? COL_TEXT_DIM : COL_RGB(84, 92, 108));
-	text_center(cx, rc.y + 22, buf);
+	st_tcolor = lv->unlocked ? COL_TEXT_DIM : COL_RGB(84, 92, 108);
+	text_center(cx, rc.y + 22, buf, st_tcolor);
 
 	if (!lv->unlocked) {
 		draw_lock_icon(cx, rc.y + 76, COL_RGB(96, 104, 122));
 		ui_font(17, FW_NORMAL);
-		gfx_set_text_color(COL_RGB(100, 108, 126));
-		text_center(cx, rc.y + rc.h - 28, "通关上一关后解锁");
+		st_tcolor = COL_RGB(100, 108, 126);
+		text_center(cx, rc.y + rc.h - 28, "通关上一关后解锁", st_tcolor);
 		return;
 	}
 
 	ui_font(26, FW_BOLD);
-	gfx_set_text_color(COL_RGB(8, 12, 18));
-	text_center(cx + 2, rc.y + 54, lv->name);
-	gfx_set_text_color(COL_TITLE);
-	text_center(cx, rc.y + 52, lv->name);
+	st_tcolor = COL_RGB(8, 12, 18);
+	text_center(cx + 2, rc.y + 54, lv->name, st_tcolor);
+	st_tcolor = COL_TITLE;
+	text_center(cx, rc.y + 52, lv->name, st_tcolor);
 
 	if (lv->cleared) {
 		ui_font(18, FW_BOLD);
-		gfx_set_text_color(COL_END);
-		text_center(cx, rc.y + 88, "已通关");
+		st_tcolor = COL_END;
+		text_center(cx, rc.y + 88, "已通关", st_tcolor);
 
 		ui_font(19, FW_NORMAL);
-		gfx_set_text_color(COL_TEXT);
+		st_tcolor = COL_TEXT;
 		snprintf(buf, sizeof(buf), "最佳步数：%d", lv->best_steps);
-		text_center(cx, rc.y + 112, buf);
+		text_center(cx, rc.y + 112, buf, st_tcolor);
 		snprintf(buf, sizeof(buf), "最佳金币：%d", lv->best_coins);
-		text_center(cx, rc.y + 137, buf);
+		text_center(cx, rc.y + 137, buf, st_tcolor);
 	} else {
 		ui_font(20, FW_NORMAL);
-		gfx_set_text_color(COL_ACCENT);
-		text_center(cx, rc.y + 96, "可进入");
+		st_tcolor = COL_ACCENT;
+		text_center(cx, rc.y + 96, "可进入", st_tcolor);
 
 		ui_font(17, FW_NORMAL);
-		gfx_set_text_color(COL_TEXT_DIM);
-		text_center(cx, rc.y + 131, "按 Enter 或点击进入");
+		st_tcolor = COL_TEXT_DIM;
+		text_center(cx, rc.y + 131, "按 Enter 或点击进入", st_tcolor);
 	}
 }
 
 static void draw_level_select(const GameState *state)
 {
+	Color st_fill = { 0, 0, 0, 255 };
+	Color st_tcolor = { 255, 255, 255, 255 };
+
 	int i;
 	int cleared = 0;
 	int bx, by, bw, bh;
@@ -4436,17 +4567,17 @@ static void draw_level_select(const GameState *state)
 			cleared++;
 
 	ui_font(44, FW_BOLD);
-	gfx_set_text_color(COL_RGB(8, 12, 18));
-	text_center(WIN_W / 2 + 3, 27, "选择关卡");
-	gfx_set_text_color(COL_TITLE);
-	text_center(WIN_W / 2, 24, "选择关卡");
+	st_tcolor = COL_RGB(8, 12, 18);
+	text_center(WIN_W / 2 + 3, 27, "选择关卡", st_tcolor);
+	st_tcolor = COL_TITLE;
+	text_center(WIN_W / 2, 24, "选择关卡", st_tcolor);
 
 	snprintf(buf, sizeof(buf), "已通关 %d / %d", cleared, state->level_count);
 	ui_font(22, FW_NORMAL);
-	gfx_set_text_color(COL_RGB(8, 12, 18));
-	text_center(WIN_W / 2 + 2, 86, buf);
-	gfx_set_text_color(COL_RGB(168, 180, 200));
-	text_center(WIN_W / 2, 84, buf);
+	st_tcolor = COL_RGB(8, 12, 18);
+	text_center(WIN_W / 2 + 2, 86, buf, st_tcolor);
+	st_tcolor = COL_RGB(168, 180, 200);
+	text_center(WIN_W / 2, 84, buf, st_tcolor);
 
 	start = state->select_scroll_row * LEVEL_CARD_COLS;
 	end = start + LEVEL_VISIBLE_ROWS * LEVEL_CARD_COLS;
@@ -4461,28 +4592,28 @@ static void draw_level_select(const GameState *state)
 
 		level_scroll_metrics(state, &sm);
 		/* 像素风滚动条：切角轨道与带高光条的滑块 */
-		gfx_set_fill(COL_RGB(34, 42, 56));
-		gfx_box_fill(sm.x, sm.y, sm.x + sm.w - 1, sm.y + sm.h - 1);
-		gfx_set_fill(COL_RGB(14, 18, 26));
-		gfx_box_fill(sm.x + 4, sm.y + 4, sm.x + sm.w - 5, sm.y + sm.h - 5);
+		st_fill = COL_RGB(34, 42, 56);
+		gfx_box_fill(sm.x, sm.y, sm.x + sm.w - 1, sm.y + sm.h - 1, st_fill);
+		st_fill = COL_RGB(14, 18, 26);
+		gfx_box_fill(sm.x + 4, sm.y + 4, sm.x + sm.w - 5, sm.y + sm.h - 5, st_fill);
 		{
 			Color tc = state->select_scroll_drag ? COL_ACCENT : COL_RGB(88, 108, 138);
 			Color th = state->select_scroll_drag ? COL_RGB(190, 240, 255) : COL_RGB(132, 156, 190);
 
-			gfx_set_fill(tc);
+			st_fill = tc;
 			gfx_box_fill(sm.x, sm.thumb_y, sm.x + sm.w - 1,
-				sm.thumb_y + sm.thumb_h - 1);
-			gfx_set_fill(th);
+				sm.thumb_y + sm.thumb_h - 1, st_fill);
+			st_fill = th;
 			gfx_box_fill(sm.x + 4, sm.thumb_y + 4, sm.x + sm.w - 5,
-				sm.thumb_y + sm.thumb_h - 5);
+				sm.thumb_y + sm.thumb_h - 5, st_fill);
 		}
 
 		snprintf(buf, sizeof(buf), "当前显示：第 %d-%d 关（共 %d 关）",
 			state->levels[start].id, state->levels[end - 1].id,
 			state->level_count);
 		ui_font(18, FW_NORMAL);
-		gfx_set_text_color(COL_TEXT_DIM);
-		text_center(WIN_W / 2, LEVEL_VIEW_TOP + level_view_h() + 18, buf);
+		st_tcolor = COL_TEXT_DIM;
+		text_center(WIN_W / 2, LEVEL_VIEW_TOP + level_view_h() + 18, buf, st_tcolor);
 	}
 
 	level_back_rect(&bx, &by, &bw, &bh);
@@ -4543,6 +4674,8 @@ int pause_hit_button(int mx, int my)
 
 static void draw_pause_menu(const GameState *state)
 {
+	Color st_tcolor = { 255, 255, 255, 255 };
+
 	PauseLayout pl;
 	int i;
 
@@ -4553,10 +4686,10 @@ static void draw_pause_menu(const GameState *state)
 		COL_ACCENT, COL_UI_HI, 1);
 
 	ui_font(32, FW_BOLD);
-	gfx_set_text_color(COL_RGB(8, 12, 18));
-	text_center(WIN_W / 2 + 2, pl.top + 38, "游戏菜单");
-	gfx_set_text_color(COL_TITLE);
-	text_center(WIN_W / 2, pl.top + 36, "游戏菜单");
+	st_tcolor = COL_RGB(8, 12, 18);
+	text_center(WIN_W / 2 + 2, pl.top + 38, "游戏菜单", st_tcolor);
+	st_tcolor = COL_TITLE;
+	text_center(WIN_W / 2, pl.top + 36, "游戏菜单", st_tcolor);
 
 	for (i = 0; i < PAUSE_COUNT; i++)
 		draw_button(pl.btn_x, pl.btn_y[i], pl.btn_w, pl.btn_h,
@@ -4622,6 +4755,8 @@ int dialog_hit_button(const GameState *state, int mx, int my)
 
 static void draw_cleared(const GameState *state)
 {
+	Color st_tcolor = { 255, 255, 255, 255 };
+
 	static const char *const labels[CHOICE_COUNT] = {
 		"下一关", "重新开始", "返回关卡选择", "退出游戏"
 	};
@@ -4642,30 +4777,30 @@ static void draw_cleared(const GameState *state)
 		COL_END, COL_UI_HI, 1);
 
 	ui_font(34, FW_BOLD);
-	gfx_set_text_color(COL_RGB(8, 12, 18));
-	text_center(cx + 2, dl.top + 36, "恭喜你到达终点！");
-	gfx_set_text_color(COL_TEXT);
-	text_center(cx, dl.top + 34, "恭喜你到达终点！");
+	st_tcolor = COL_RGB(8, 12, 18);
+	text_center(cx + 2, dl.top + 36, "恭喜你到达终点！", st_tcolor);
+	st_tcolor = COL_TEXT;
+	text_center(cx, dl.top + 34, "恭喜你到达终点！", st_tcolor);
 
 	if (state->current_level >= 0 && state->current_level < state->level_count) {
 		snprintf(buf, sizeof(buf), "第 %d 关 · %s",
 			state->levels[state->current_level].id,
 			state->levels[state->current_level].name);
 		ui_font(22, FW_NORMAL);
-		gfx_set_text_color(COL_ACCENT);
-		text_center(cx, dl.top + 94, buf);
+		st_tcolor = COL_ACCENT;
+		text_center(cx, dl.top + 94, buf, st_tcolor);
 	}
 
 	snprintf(buf, sizeof(buf), "步数：%d", state->steps);
 	snprintf(buf2, sizeof(buf2), "金币：%d / %d",
 		state->coins_collected, state->map.coin_total);
 	ui_font(24, FW_NORMAL);
-	gfx_set_text_color(COL_TEXT);
+	st_tcolor = COL_TEXT;
 	w1 = gfx_text_width(buf);
 	w2 = gfx_text_width(buf2);
 	x = cx - (w1 + text_gap + w2) / 2;
-	gfx_text_out(x, dl.top + 134, buf);
-	gfx_text_out(x + w1 + text_gap, dl.top + 134, buf2);
+	gfx_text_out(x, dl.top + 134, buf, st_tcolor);
+	gfx_text_out(x + w1 + text_gap, dl.top + 134, buf2, st_tcolor);
 
 	for (i = 0; i < CHOICE_COUNT; i++)
 		draw_button(dl.btn_x[i], dl.btn_y[i], dl.btn_w, dl.btn_h, labels[i],
@@ -4674,6 +4809,8 @@ static void draw_cleared(const GameState *state)
 
 static void draw_fatal(const GameState *state)
 {
+	Color st_tcolor = { 255, 255, 255, 255 };
+
 	const char *msg;
 	const char *hint;
 	int box_w = 520;
@@ -4701,14 +4838,14 @@ static void draw_fatal(const GameState *state)
 	px_panel(left, top, box_w, box_h, COL_UI_BG, COL_WARN, COL_WARN, COL_UI_HI, 1);
 
 	ui_font(40, FW_BOLD);
-	gfx_set_text_color(COL_RGB(8, 12, 18));
-	text_center(WIN_W / 2 + 3, top + 61, msg);
-	gfx_set_text_color(COL_WARN);
-	text_center(WIN_W / 2, top + 58, msg);
+	st_tcolor = COL_RGB(8, 12, 18);
+	text_center(WIN_W / 2 + 3, top + 61, msg, st_tcolor);
+	st_tcolor = COL_WARN;
+	text_center(WIN_W / 2, top + 58, msg, st_tcolor);
 
 	ui_font(22, FW_NORMAL);
-	gfx_set_text_color(COL_TEXT);
-	text_center(WIN_W / 2, top + 136, hint);
+	st_tcolor = COL_TEXT;
+	text_center(WIN_W / 2, top + 136, hint, st_tcolor);
 }
 
 static void draw_gameplay_base(const GameState *state, int portal_active)
@@ -4853,10 +4990,8 @@ void render_shutdown(void)
 	while (st != NULL) {
 		GfxFontStyle *next = st->next;
 
-		if (st->atlas.id != 0)
-			UnloadTexture(st->atlas);
-		if (st->gdi_font != NULL)
-			platform_gdi_font_destroy(st->gdi_font);
+		if (st->owns_font && st->font.texture.id != 0)
+			UnloadFont(st->font);
 		free(st);
 		st = next;
 	}

@@ -102,10 +102,10 @@ cmake --build build
 Pathfinder_Shortest_Route/
 ├── CMakeLists.txt        构建配置
 ├── AGENTS.md             协作与开发约定（面向 AI 编码代理）
-├── dev-details/          项目文档（project_description.md 为完整规格，archive/ 为历史存档）
+├── dev-details/          项目文档（project_description.md 为现行玩法规格，archive/ 为历史存档，含已归档的现代化 Spec）
 ├── include/              头文件
 ├── src/                  源代码
-├── resources/            应用图标资源（app.ico、app.rc 与 raylib 窗口图标 app_icon.png）
+├── resources/            应用图标资源（app.ico、app.rc、app_icon.png）与中文字体 fonts/（Ark Pixel + OFL 授权）
 ├── maps/                 地图资源（levels.txt 与 levels/）
 └── build/                构建输出（不纳入版本控制）
 ```
