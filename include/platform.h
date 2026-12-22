@@ -15,6 +15,7 @@ int platform_is_foreground(void *hwnd);
 long long platform_hires_freq(void);
 long long platform_hires_ticks(void);
 void platform_sleep_ms(int ms);
+void platform_toggle_fullscreen(void *hwnd);
 
 /* GDI 字形烘焙：供像素风字体图集生成字形位图，渲染仍由 raylib 完成 */
 void *platform_gdi_font_create(int height, int weight);

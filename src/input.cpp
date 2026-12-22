@@ -51,7 +51,9 @@ static int s_tab_locked = 0;
 static int poll_key_edge(int key, int foreground)
 {
 	int raw = IsKeyDown(key);
-	int edge = raw && !s_key_prev[key] && foreground;
+	int alt_down = (key == KEY_ENTER) &&
+		(IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT));
+	int edge = raw && !s_key_prev[key] && foreground && !alt_down;
 
 	s_key_prev[key] = (unsigned char)(raw ? 1 : 0);
 	return edge;
@@ -73,8 +75,7 @@ static void get_mouse_pos(int *mx, int *my)
 {
 	Vector2 mp = GetMousePosition();
 
-	*mx = (int)mp.x;
-	*my = (int)mp.y;
+	screen_to_logical((int)mp.x, (int)mp.y, mx, my);
 }
 
 static void reset_pointer_state(void)

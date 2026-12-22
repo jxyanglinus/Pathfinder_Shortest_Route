@@ -3,8 +3,14 @@
 
 #include "game.h"
 
+/* 初始化渲染所需的离屏画布与预生成贴图，必须在首帧绘制前调用 */
+void render_init(void);
+
 /* 绘制一帧完整画面，按当前界面与阶段决定内容 */
 void render_frame(const GameState *state);
+
+/* 将窗口实际鼠标坐标换算为固定 1280×720 逻辑坐标，黑边区域结果为逻辑视口外 */
+void screen_to_logical(int sx, int sy, int *lx, int *ly);
 
 /* 开屏界面按钮命中检测，返回 SPLASH_START / SPLASH_EXIT，未命中返回 -1 */
 int splash_hit_button(int mx, int my);

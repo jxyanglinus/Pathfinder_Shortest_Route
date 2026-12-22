@@ -100,6 +100,66 @@ static void gfx_draw_canvas(RenderTexture2D rt, int x, int y)
 		(Vector2){ 0.0f, 0.0f }, 0.0f, WHITE);
 }
 
+/* 固定 1280×720 逻辑画布：所有界面按原坐标绘制到此纹理，再等比缩放呈现到窗口 */
+static RenderTexture2D s_frame_rt = { 0 };
+
+static float gfx_present_scale(float *off_x, float *off_y)
+{
+	int sw = GetScreenWidth();
+	int sh = GetScreenHeight();
+	float sx, sy, scale;
+
+	if (sw <= 0)
+		sw = WIN_W;
+	if (sh <= 0)
+		sh = WIN_H;
+	sx = (float)sw / (float)WIN_W;
+	sy = (float)sh / (float)WIN_H;
+	scale = (sx < sy) ? sx : sy;
+	if (scale <= 0.0f)
+		scale = 1.0f;
+	if (off_x != NULL)
+		*off_x = ((float)sw - (float)WIN_W * scale) * 0.5f;
+	if (off_y != NULL)
+		*off_y = ((float)sh - (float)WIN_H * scale) * 0.5f;
+	return scale;
+}
+
+void screen_to_logical(int sx, int sy, int *lx, int *ly)
+{
+	float off_x, off_y, scale;
+
+	scale = gfx_present_scale(&off_x, &off_y);
+	if (lx != NULL)
+		*lx = (int)floorf(((float)sx - off_x) / scale);
+	if (ly != NULL)
+		*ly = (int)floorf(((float)sy - off_y) / scale);
+}
+
+static void gfx_ensure_frame_rt(void)
+{
+	if (s_frame_rt.id == 0) {
+		s_frame_rt = LoadRenderTexture(WIN_W, WIN_H);
+		if (s_frame_rt.id != 0)
+			SetTextureFilter(s_frame_rt.texture, TEXTURE_FILTER_BILINEAR);
+	}
+}
+
+static void gfx_present_frame(void)
+{
+	int sw = GetScreenWidth();
+	int sh = GetScreenHeight();
+	float off_x, off_y, scale;
+
+	if (s_frame_rt.id == 0 || sw <= 0 || sh <= 0)
+		return;
+	scale = gfx_present_scale(&off_x, &off_y);
+	DrawTexturePro(s_frame_rt.texture,
+		(Rectangle){ 0.0f, 0.0f, (float)WIN_W, (float)-WIN_H },
+		(Rectangle){ off_x, off_y, (float)WIN_W * scale, (float)WIN_H * scale },
+		(Vector2){ 0.0f, 0.0f }, 0.0f, WHITE);
+}
+
 static Color gfx_col(COLORREF c)
 {
 	Color out;
@@ -2344,8 +2404,7 @@ static void get_cursor_client(int *mx, int *my)
 {
 	Vector2 mp = GetMousePosition();
 
-	*mx = (int)mp.x;
-	*my = (int)mp.y;
+	screen_to_logical((int)mp.x, (int)mp.y, mx, my);
 }
 
 /* 按字符宽度自动换行，中文按双字节字符处理；返回行数 */
@@ -4264,59 +4323,9 @@ static void draw_gameplay_base(const GameState *state, int portal_active)
 		draw_play_menu_button(state);
 }
 
-void render_frame(const GameState *state)
+/* 圆环、道具介绍、传送选点与结算/暂停层始终绘制在灰度层之上 */
+static void draw_gameplay_overlays(const GameState *state, int portal_active)
 {
-	double gray_radius = 0.0;
-	int portal_active = (state->portal_anim != PORTAL_ANIM_NONE);
-
-	ClearBackground(BLACK);
-
-	if (state->screen == SCREEN_SPLASH) {
-		draw_splash(state);
-		return;
-	}
-	if (state->screen == SCREEN_LEVEL_SELECT) {
-		draw_level_select(state);
-		return;
-	}
-
-	if (state->phase == PHASE_FATAL) {
-		draw_fatal(state);
-		return;
-	}
-
-	s_cam_x = camera_offset_x(state);
-	s_cam_y = camera_offset_y(state);
-
-	/* 计算当前黑白同心圆半径：传送选点与完全展开时为全屏，过渡中取插值半径 */
-	if (state->phase == PHASE_PLAYING) {
-		if (state->portal_targeting) {
-			gray_radius = GRAY_MAX_RADIUS;
-		} else if (state->backpack_open) {
-			if (state->gray_trans == GRAY_TRANS_OPENING)
-				gray_radius = gray_transition_radius(state);
-			else
-				gray_radius = GRAY_MAX_RADIUS;
-		} else if (state->gray_trans == GRAY_TRANS_CLOSING) {
-			if (gray_transition_closing(state))
-				gray_radius = gray_transition_radius(state);
-		}
-	}
-
-	if (gray_radius > 0.5) {
-		/* 灰度过渡：基础画面先画到离屏纹理，再经着色器去色后贴回屏幕 */
-		gfx_ensure_scene_rt();
-		BeginTextureMode(s_scene_rt);
-		ClearBackground(BLACK);
-		draw_gameplay_base(state, portal_active);
-		EndTextureMode();
-		ClearBackground(BLACK);
-		gfx_draw_scene_to_screen(gray_radius);
-	} else {
-		draw_gameplay_base(state, portal_active);
-	}
-
-	/* 圆环、道具介绍与传送选点提示始终绘制在灰度层之上并保持彩色 */
 	if (state->phase == PHASE_PLAYING) {
 		if (portal_active) {
 			unsigned long now = platform_now_ms();
@@ -4348,4 +4357,79 @@ void render_frame(const GameState *state)
 		draw_cleared(state);
 	else if (state->phase == PHASE_PAUSED)
 		draw_pause_menu(state);
+}
+
+void render_init(void)
+{
+	gfx_ensure_frame_rt();
+	ensure_splash_bg();
+	ensure_tiles_ready();
+}
+
+void render_frame(const GameState *state)
+{
+	double gray_radius = 0.0;
+	int portal_active = (state->portal_anim != PORTAL_ANIM_NONE);
+
+	gfx_ensure_frame_rt();
+
+	if (state->screen == SCREEN_SPLASH) {
+		BeginTextureMode(s_frame_rt);
+		ClearBackground(BLACK);
+		draw_splash(state);
+		EndTextureMode();
+	} else if (state->screen == SCREEN_LEVEL_SELECT) {
+		BeginTextureMode(s_frame_rt);
+		ClearBackground(BLACK);
+		draw_level_select(state);
+		EndTextureMode();
+	} else if (state->phase == PHASE_FATAL) {
+		BeginTextureMode(s_frame_rt);
+		ClearBackground(BLACK);
+		draw_fatal(state);
+		EndTextureMode();
+	} else {
+		s_cam_x = camera_offset_x(state);
+		s_cam_y = camera_offset_y(state);
+
+		/* 计算当前黑白同心圆半径：传送选点与完全展开时为全屏，过渡中取插值半径 */
+		if (state->phase == PHASE_PLAYING) {
+			if (state->portal_targeting) {
+				gray_radius = GRAY_MAX_RADIUS;
+			} else if (state->backpack_open) {
+				if (state->gray_trans == GRAY_TRANS_OPENING)
+					gray_radius = gray_transition_radius(state);
+				else
+					gray_radius = GRAY_MAX_RADIUS;
+			} else if (state->gray_trans == GRAY_TRANS_CLOSING) {
+				if (gray_transition_closing(state))
+					gray_radius = gray_transition_radius(state);
+			}
+		}
+
+		if (gray_radius > 0.5) {
+			/* 灰度过渡：基础画面先画到离屏纹理，再经着色器去色后写入逻辑画布 */
+			gfx_ensure_scene_rt();
+			BeginTextureMode(s_scene_rt);
+			ClearBackground(BLACK);
+			draw_gameplay_base(state, portal_active);
+			EndTextureMode();
+			BeginTextureMode(s_frame_rt);
+			ClearBackground(BLACK);
+			gfx_draw_scene_to_screen(gray_radius);
+			draw_gameplay_overlays(state, portal_active);
+			EndTextureMode();
+		} else {
+			BeginTextureMode(s_frame_rt);
+			ClearBackground(BLACK);
+			draw_gameplay_base(state, portal_active);
+			draw_gameplay_overlays(state, portal_active);
+			EndTextureMode();
+		}
+	}
+
+	BeginDrawing();
+	ClearBackground(BLACK);
+	gfx_present_frame();
+	EndDrawing();
 }

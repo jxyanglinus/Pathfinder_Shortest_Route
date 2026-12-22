@@ -7,6 +7,17 @@
 #include "input.h"
 #include "platform.h"
 
+static void handle_window_shortcuts(void)
+{
+	int alt_down;
+
+	if (!platform_is_foreground(GetWindowHandle()))
+		return;
+	alt_down = IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT);
+	if (IsKeyPressed(KEY_F11) || (alt_down && IsKeyPressed(KEY_ENTER)))
+		platform_toggle_fullscreen(GetWindowHandle());
+}
+
 int main(void)
 {
 	GameState state;
@@ -15,12 +26,15 @@ int main(void)
 	/* 禁止输入法接管本线程窗口，避免中文输入法把 WASD 拦截成拼音选字框 */
 	platform_disable_ime();
 
+	SetConfigFlags(FLAG_WINDOW_RESIZABLE);
 	InitWindow(WIN_W, WIN_H, "探路者：最短路径");
+	SetWindowMinSize(640, 360);
 	/* 关闭 raylib 默认的 Esc 退出行为，Esc 留给局内菜单与传送取消 */
 	SetExitKey(KEY_NULL);
 	SetTargetFPS(0);
 
 	platform_init_window_integration(GetWindowHandle());
+	render_init();
 
 	memset(&state, 0, sizeof(state));
 	state.level_list_status = levels_load(state.levels, &state.level_count);
@@ -44,10 +58,9 @@ int main(void)
 		long long now;
 
 		while (!WindowShouldClose() && !state.quit) {
+			handle_window_shortcuts();
 			input_handle(&state);
-			BeginDrawing();
 			render_frame(&state);
-			EndDrawing();
 
 			next += freq / 60;
 			now = platform_hires_ticks();

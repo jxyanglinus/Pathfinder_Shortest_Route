@@ -21,6 +21,9 @@ static HBITMAP s_glyph_bmp = NULL;
 static void *s_glyph_bits = NULL;
 static int s_glyph_dc_w = 0;
 static int s_glyph_dc_h = 0;
+static int s_fullscreen_active = 0;
+static LONG_PTR s_fullscreen_style = 0;
+static WINDOWPLACEMENT s_fullscreen_placement;
 
 void platform_enable_dpi_awareness(void)
 {
@@ -95,6 +98,37 @@ void platform_sleep_ms(int ms)
 {
 	if (ms > 0)
 		Sleep((DWORD)ms);
+}
+
+void platform_toggle_fullscreen(void *hwnd)
+{
+	HWND w = (HWND)hwnd;
+
+	if (w == NULL)
+		return;
+	if (!s_fullscreen_active) {
+		MONITORINFO mi;
+		HMONITOR mon = MonitorFromWindow(w, MONITOR_DEFAULTTONEAREST);
+
+		mi.cbSize = sizeof(MONITORINFO);
+		s_fullscreen_placement.length = sizeof(WINDOWPLACEMENT);
+		if (!GetMonitorInfoW(mon, &mi) || !GetWindowPlacement(w, &s_fullscreen_placement))
+			return;
+		s_fullscreen_style = GetWindowLongPtrW(w, GWL_STYLE);
+		s_fullscreen_active = 1;
+		SetWindowLongPtrW(w, GWL_STYLE, (LONG_PTR)(WS_POPUP | WS_VISIBLE));
+		SetWindowPos(w, HWND_TOP, mi.rcMonitor.left, mi.rcMonitor.top,
+			mi.rcMonitor.right - mi.rcMonitor.left,
+			mi.rcMonitor.bottom - mi.rcMonitor.top,
+			SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+		SetForegroundWindow(w);
+	} else {
+		s_fullscreen_active = 0;
+		SetWindowLongPtrW(w, GWL_STYLE, s_fullscreen_style);
+		SetWindowPlacement(w, &s_fullscreen_placement);
+		SetWindowPos(w, NULL, 0, 0, 0, 0,
+			SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOOWNERZORDER | SWP_FRAMECHANGED);
+	}
 }
 
 static int ensure_glyph_dc(int width, int height)
