@@ -138,7 +138,7 @@ static void gfx_ensure_frame_rt(void)
 	if (s_frame_rt.id == 0) {
 		s_frame_rt = LoadRenderTexture(WIN_W, WIN_H);
 		if (s_frame_rt.id != 0)
-			SetTextureFilter(s_frame_rt.texture, TEXTURE_FILTER_BILINEAR);
+			SetTextureFilter(s_frame_rt.texture, TEXTURE_FILTER_POINT);
 	}
 }
 
