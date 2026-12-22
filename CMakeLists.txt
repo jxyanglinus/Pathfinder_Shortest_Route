@@ -4,10 +4,11 @@ project(PathfinderShortestRoute CXX RC)
 set(CMAKE_CXX_STANDARD 11)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
-# 源码保持 UTF-8，执行字符集转为 GBK，配合 ANSI 版 EasyX 正确显示中文
-add_compile_options(-fexec-charset=GBK)
+# Raylib 工具链目录（w64devkit + raylib）；可通过 -DRAYLIB_DIR=... 覆盖
+set(RAYLIB_DIR "D:/Program Files/raylib-w64devkit" CACHE PATH "raylib-w64devkit root directory")
 
-# Dev-C++ 自带的 windres 在默认预处理路径含空格时会调用失败，改为使用 PATH 中的 gcc
+# 源码与运行时字符串统一使用 UTF-8，raylib 文本接口按 UTF-8 处理中文
+# windres 默认预处理路径在含空格时可能调用失败，显式指定预处理命令
 set(CMAKE_RC_FLAGS "${CMAKE_RC_FLAGS} --preprocessor=\"gcc -E -x c\"")
 
 set(PROJECT_SRC
@@ -15,23 +16,32 @@ set(PROJECT_SRC
 	src/map.cpp
 	src/render.cpp
 	src/input.cpp
+	src/platform.cpp
 	resources/app.rc
 )
 
 add_executable(Pathfinder ${PROJECT_SRC})
 
-target_include_directories(Pathfinder PRIVATE include resources)
+target_include_directories(Pathfinder PRIVATE
+	include
+	resources
+)
 
-# EasyX 与它依赖的 Windows 系统库，GCC 不识别 EasyX 头文件里的自动链接指令，必须显式给出
+# raylib 头文件仅传给 C++ 编译；资源编译（windres）不需要，也避免含空格路径传给 RC 预处理命令
+target_compile_options(Pathfinder PRIVATE
+	$<$<COMPILE_LANGUAGE:CXX>:-idirafter>
+	$<$<COMPILE_LANGUAGE:CXX>:${RAYLIB_DIR}/include>
+)
+
+target_link_directories(Pathfinder PRIVATE "${RAYLIB_DIR}/lib")
+
 target_link_libraries(Pathfinder PRIVATE
-	easyx
+	raylib
+	opengl32
 	gdi32
-	gdiplus
-	ole32
-	oleaut32
-	uuid
 	winmm
-	msimg32
+	shell32
+	user32
 	imm32
 )
 

@@ -1,7 +1,7 @@
 #ifndef GAME_H
 #define GAME_H
 
-#include <windows.h>
+#include "platform.h"
 #include <math.h>
 
 /* 地图尺寸上下限、格子与窗口像素尺寸：每关地图的行列数由地图文件决定 */
@@ -351,7 +351,7 @@ static double fog_clear_radius_at(const GameState *state, unsigned long now)
 /* 暂停时冻结动画时间：使用打开菜单那一刻的时间戳 */
 static unsigned long anim_time_now(const GameState *state)
 {
-	return (state->phase == PHASE_PAUSED) ? state->pause_tick : GetTickCount();
+	return (state->phase == PHASE_PAUSED) ? state->pause_tick : platform_now_ms();
 }
 
 /* 待机与环境动效使用的视觉时钟：仅在局内菜单暂停时冻结，恢复后从冻结相位继续 */
@@ -415,7 +415,7 @@ static double gray_transition_radius(const GameState *state)
 		return 0.0;
 	}
 
-	elapsed = (unsigned long)(GetTickCount() - state->gray_trans_start);
+	elapsed = (unsigned long)(platform_now_ms() - state->gray_trans_start);
 	t = (double)elapsed / (double)duration;
 	if (t < 0.0)
 		t = 0.0;
@@ -436,7 +436,7 @@ static double gray_transition_radius(const GameState *state)
 static int gray_transition_closing(const GameState *state)
 {
 	return state->gray_trans == GRAY_TRANS_CLOSING &&
-		(unsigned long)(GetTickCount() - state->gray_trans_start) < GRAY_CLOSE_MS;
+		(unsigned long)(platform_now_ms() - state->gray_trans_start) < GRAY_CLOSE_MS;
 }
 
 /* 当前圆环动画进度 0..1：展开时缓出放大，收回时平滑缩回；无动画时按背包是否打开取 0 或 1 */
@@ -459,7 +459,7 @@ static double ring_anim_progress(const GameState *state)
 		return state->backpack_open ? 1.0 : 0.0;
 	}
 
-	elapsed = (unsigned long)(GetTickCount() - state->ring_anim_start);
+	elapsed = (unsigned long)(platform_now_ms() - state->ring_anim_start);
 	t = (double)elapsed / (double)duration;
 	if (t < 0.0)
 		t = 0.0;
@@ -481,7 +481,7 @@ static double ring_anim_progress(const GameState *state)
 static int ring_anim_closing_active(const GameState *state)
 {
 	return state->ring_anim == RING_ANIM_CLOSING &&
-		(unsigned long)(GetTickCount() - state->ring_anim_start) < RING_CLOSE_MS;
+		(unsigned long)(platform_now_ms() - state->ring_anim_start) < RING_CLOSE_MS;
 }
 
 static int tile_to_item(char ch)

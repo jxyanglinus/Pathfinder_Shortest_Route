@@ -1,14 +1,35 @@
-#include <graphics.h>
-#include <windows.h>
+#include <raylib.h>
 #include <stdio.h>
 
 #include "game.h"
 #include "map.h"
 #include "input.h"
 #include "render.h"
+#include "platform.h"
+
+/* 鼠标交互事件：由 raylib 每帧输入状态转换为与旧消息循环等价的离散事件 */
+typedef enum {
+	UI_MOUSE_MOVE = 0,
+	UI_MOUSE_LBUTTON_DOWN,
+	UI_MOUSE_LBUTTON_UP,
+	UI_MOUSE_RBUTTON_DOWN,
+	UI_MOUSE_RBUTTON_UP,
+	UI_MOUSE_WHEEL
+} UiMouseEventType;
+
+typedef struct {
+	UiMouseEventType type;
+	int x;
+	int y;
+	int wheel;
+} UiMouseEvent;
+
+/* 记录上一帧鼠标位置，仅在移动时派发悬停事件，避免静止鼠标覆盖键盘选中 */
+static int s_mouse_prev_x = -100000;
+static int s_mouse_prev_y = -100000;
 
 /* 记录上一帧各键是否按下，用于在轮询中检测“刚按下”的边沿 */
-static unsigned char s_key_prev[256];
+static unsigned char s_key_prev[512];
 
 /* 记录鼠标左键按下时命中的按钮，用于抬起时判断是否仍在同一按钮上 */
 static int s_mouse_pressed = -1;
@@ -27,12 +48,12 @@ static int s_target_pressed_row = -1;
 /* 传送门选点期间锁住 Tab，避免选点结束后因 Tab 仍按住而立刻重新打开背包 */
 static int s_tab_locked = 0;
 
-static int poll_key_edge(int vk, int foreground)
+static int poll_key_edge(int key, int foreground)
 {
-	int raw = (GetAsyncKeyState(vk) & 0x8000) != 0;
-	int edge = raw && !s_key_prev[vk] && foreground;
+	int raw = IsKeyDown(key);
+	int edge = raw && !s_key_prev[key] && foreground;
 
-	s_key_prev[vk] = (unsigned char)(raw ? 1 : 0);
+	s_key_prev[key] = (unsigned char)(raw ? 1 : 0);
 	return edge;
 }
 
@@ -40,7 +61,7 @@ static int poll_key_edge(int vk, int foreground)
 static void poll_play_keys_inactive(int foreground)
 {
 	static const int keys[9] = {
-		'W', VK_UP, 'S', VK_DOWN, 'A', VK_LEFT, 'D', VK_RIGHT, 'F'
+		KEY_W, KEY_UP, KEY_S, KEY_DOWN, KEY_A, KEY_LEFT, KEY_D, KEY_RIGHT, KEY_F
 	};
 	int i;
 
@@ -50,14 +71,10 @@ static void poll_play_keys_inactive(int foreground)
 
 static void get_mouse_pos(int *mx, int *my)
 {
-	POINT pt;
+	Vector2 mp = GetMousePosition();
 
-	pt.x = 0;
-	pt.y = 0;
-	GetCursorPos(&pt);
-	ScreenToClient(GetHWnd(), &pt);
-	*mx = (int)pt.x;
-	*my = (int)pt.y;
+	*mx = (int)mp.x;
+	*my = (int)mp.y;
 }
 
 static void reset_pointer_state(void)
@@ -74,28 +91,28 @@ static void start_gray_open(GameState *state, double from)
 {
 	state->gray_trans = GRAY_TRANS_OPENING;
 	state->gray_trans_from = from;
-	state->gray_trans_start = GetTickCount();
+	state->gray_trans_start = platform_now_ms();
 }
 
 static void start_gray_close(GameState *state, double from)
 {
 	state->gray_trans = GRAY_TRANS_CLOSING;
 	state->gray_trans_from = from;
-	state->gray_trans_start = GetTickCount();
+	state->gray_trans_start = platform_now_ms();
 }
 
 static void start_ring_open(GameState *state, double from)
 {
 	state->ring_anim = RING_ANIM_OPENING;
 	state->ring_anim_from = from;
-	state->ring_anim_start = GetTickCount();
+	state->ring_anim_start = platform_now_ms();
 }
 
 static void start_ring_close(GameState *state, double from)
 {
 	state->ring_anim = RING_ANIM_CLOSING;
 	state->ring_anim_from = from;
-	state->ring_anim_start = GetTickCount();
+	state->ring_anim_start = platform_now_ms();
 }
 
 static void clear_ring_anim(GameState *state)
@@ -120,11 +137,11 @@ static void ring_anim_advance(GameState *state)
 	unsigned long elapsed;
 
 	if (state->ring_anim == RING_ANIM_OPENING) {
-		elapsed = (unsigned long)(GetTickCount() - state->ring_anim_start);
+		elapsed = (unsigned long)(platform_now_ms() - state->ring_anim_start);
 		if (elapsed >= (unsigned long)RING_OPEN_MS)
 			clear_ring_anim(state);
 	} else if (state->ring_anim == RING_ANIM_CLOSING) {
-		elapsed = (unsigned long)(GetTickCount() - state->ring_anim_start);
+		elapsed = (unsigned long)(platform_now_ms() - state->ring_anim_start);
 		if (elapsed >= (unsigned long)RING_CLOSE_MS)
 			clear_ring_anim(state);
 	}
@@ -169,7 +186,7 @@ void game_reset(GameState *state)
 	state->move_start = 0;
 	state->cam_x = state->player_col * CELL_SIZE + CELL_SIZE / 2.0;
 	state->cam_y = state->player_row * CELL_SIZE + CELL_SIZE / 2.0;
-	state->cam_tick = GetTickCount();
+	state->cam_tick = platform_now_ms();
 	state->magnet_fly_count = 0;
 	state->magnet_fly_start = 0;
 	state->play_menu_hover = 0;
@@ -399,7 +416,7 @@ static void try_move(GameState *state, int dc, int dr)
 	if (state->map.tiles[nr][nc] == TILE_WALL)
 		return;
 
-	now = GetTickCount();
+	now = platform_now_ms();
 	player_render_center(state, now, &from_x, &from_y);
 
 	if (state->move_active) {
@@ -576,7 +593,7 @@ static void try_pickup(GameState *state)
 
 	slot = find_empty_slot(state);
 	if (slot < 0) {
-		state->notice_until = GetTickCount() + 1500;
+		state->notice_until = platform_now_ms() + 1500;
 		return;
 	}
 
@@ -590,7 +607,7 @@ static void use_magnet(GameState *state)
 	int side = 5 + state->magnet_uses;
 	int half_low = side / 2;
 	int half_high = side - 1 - half_low;
-	unsigned long now = GetTickCount();
+	unsigned long now = platform_now_ms();
 	int dr, dc;
 
 	state->magnet_fly_count = 0;
@@ -666,7 +683,7 @@ static void use_slot_item(GameState *state, int slot)
 		s_slot_pressed = -1;
 		s_discard_pressed = -1;
 	} else if (item == ITEM_LAMP) {
-		unsigned long now = GetTickCount();
+		unsigned long now = platform_now_ms();
 		double cur_radius;
 		double ring_from = ring_anim_progress(state);
 
@@ -730,7 +747,7 @@ static void discard_slot_item(GameState *state, int slot)
 
 static void do_portal(GameState *state, int c, int r)
 {
-	unsigned long now = GetTickCount();
+	unsigned long now = platform_now_ms();
 
 	/* 确认落点后进入传送过场：蓝色入口在起点、红色出口在终点同时展开 */
 	state->portal_src_col = state->player_col;
@@ -773,7 +790,7 @@ static void cancel_portal(GameState *state)
 	s_target_pressed_row = -1;
 
 	/* 取消选点：仍按住 Tab 时回到圆环并保持全屏黑白，否则从全屏收缩恢复彩色 */
-	if ((GetAsyncKeyState(VK_TAB) & 0x8000) != 0) {
+	if (IsKeyDown(KEY_TAB)) {
 		state->backpack_open = 1;
 		start_ring_open(state, 0.0);
 		state->gray_trans = GRAY_TRANS_NONE;
@@ -789,22 +806,22 @@ static void handle_playing(GameState *state, int vk)
 {
 	switch (vk) {
 	case 'W':
-	case VK_UP:
+	case KEY_UP:
 		state->facing = FACE_UP;
 		try_move(state, 0, -1);
 		break;
 	case 'S':
-	case VK_DOWN:
+	case KEY_DOWN:
 		state->facing = FACE_DOWN;
 		try_move(state, 0, 1);
 		break;
 	case 'A':
-	case VK_LEFT:
+	case KEY_LEFT:
 		state->facing = FACE_LEFT;
 		try_move(state, -1, 0);
 		break;
 	case 'D':
-	case VK_RIGHT:
+	case KEY_RIGHT:
 		state->facing = FACE_RIGHT;
 		try_move(state, 1, 0);
 		break;
@@ -817,7 +834,7 @@ static void open_pause(GameState *state)
 {
 	state->phase = PHASE_PAUSED;
 	state->pause_choice = PAUSE_RESUME;
-	state->pause_tick = GetTickCount();
+	state->pause_tick = platform_now_ms();
 	state->backpack_open = 0;
 	state->selected_slot = -1;
 	state->play_menu_hover = 0;
@@ -901,7 +918,7 @@ static void confirm_cleared_choice(GameState *state)
 /* 从局内菜单恢复游玩：补偿暂停期间流逝的时间，使移动、镜头、清雾与动效从暂停时刻接续 */
 static void resume_play_from_pause(GameState *state)
 {
-	unsigned long now = GetTickCount();
+	unsigned long now = platform_now_ms();
 	unsigned long paused = now - state->pause_tick;
 
 	if (state->fog_clear_phase != FOG_CLEAR_NONE)
@@ -940,19 +957,19 @@ static void confirm_pause_choice(GameState *state)
 }
 
 /* 开屏界面的鼠标交互：悬停即选中，左键按下并在同一按钮上抬起时触发 */
-static void handle_splash_mouse(GameState *state, const ExMessage *msg)
+static void handle_splash_mouse(GameState *state, const UiMouseEvent *msg)
 {
 	int hit;
 
-	if (msg->message != WM_MOUSEMOVE && msg->message != WM_LBUTTONDOWN &&
-		msg->message != WM_LBUTTONUP)
+	if (msg->type != UI_MOUSE_MOVE && msg->type != UI_MOUSE_LBUTTON_DOWN &&
+		msg->type != UI_MOUSE_LBUTTON_UP)
 		return;
 
 	hit = splash_hit_button(msg->x, msg->y);
-	if (msg->message == WM_MOUSEMOVE) {
+	if (msg->type == UI_MOUSE_MOVE) {
 		if (hit >= 0)
 			state->splash_choice = hit;
-	} else if (msg->message == WM_LBUTTONDOWN) {
+	} else if (msg->type == UI_MOUSE_LBUTTON_DOWN) {
 		s_mouse_pressed = hit;
 		if (hit >= 0)
 			state->splash_choice = hit;
@@ -978,11 +995,11 @@ static int select_choice_usable(const GameState *state, int hit)
 }
 
 /* 关卡选择的鼠标交互：悬停已解锁卡片或返回按钮即选中，点击触发；支持滚轮与滚动条拖动 */
-static void handle_select_mouse(GameState *state, const ExMessage *msg)
+static void handle_select_mouse(GameState *state, const UiMouseEvent *msg)
 {
 	int hit;
 
-	if (msg->message == WM_MOUSEWHEEL) {
+	if (msg->type == UI_MOUSE_WHEEL) {
 		if (state->select_scroll_drag)
 			return;
 		if (msg->wheel > 0)
@@ -992,23 +1009,23 @@ static void handle_select_mouse(GameState *state, const ExMessage *msg)
 		return;
 	}
 
-	if (msg->message != WM_MOUSEMOVE && msg->message != WM_LBUTTONDOWN &&
-		msg->message != WM_LBUTTONUP)
+	if (msg->type != UI_MOUSE_MOVE && msg->type != UI_MOUSE_LBUTTON_DOWN &&
+		msg->type != UI_MOUSE_LBUTTON_UP)
 		return;
 
 	if (state->select_scroll_drag) {
-		if (msg->message == WM_MOUSEMOVE) {
+		if (msg->type == UI_MOUSE_MOVE) {
 			state->select_scroll_row = level_select_scrollbar_row(state,
 				msg->y, state->select_scroll_grab);
 			select_clamp_scroll(state);
-		} else if (msg->message == WM_LBUTTONUP) {
+		} else if (msg->type == UI_MOUSE_LBUTTON_UP) {
 			state->select_scroll_drag = 0;
 		}
 		s_mouse_pressed = -1;
 		return;
 	}
 
-	if (msg->message == WM_LBUTTONDOWN) {
+	if (msg->type == UI_MOUSE_LBUTTON_DOWN) {
 		int sb = level_select_scrollbar_hit(state, msg->x, msg->y);
 
 		if (sb == 2) {
@@ -1026,10 +1043,10 @@ static void handle_select_mouse(GameState *state, const ExMessage *msg)
 	}
 
 	hit = level_select_hit(state, msg->x, msg->y);
-	if (msg->message == WM_MOUSEMOVE) {
+	if (msg->type == UI_MOUSE_MOVE) {
 		if (select_choice_usable(state, hit))
 			state->select_choice = hit;
-	} else if (msg->message == WM_LBUTTONDOWN) {
+	} else if (msg->type == UI_MOUSE_LBUTTON_DOWN) {
 		s_mouse_pressed = hit;
 		if (select_choice_usable(state, hit))
 			state->select_choice = hit;
@@ -1047,7 +1064,7 @@ static void handle_select_mouse(GameState *state, const ExMessage *msg)
 }
 
 /* 局内菜单的鼠标交互：悬停即选中，左键按下并在同一按钮上抬起时触发 */
-static void handle_pause_mouse(GameState *state, const ExMessage *msg)
+static void handle_pause_mouse(GameState *state, const UiMouseEvent *msg)
 {
 	int hit;
 
@@ -1055,15 +1072,15 @@ static void handle_pause_mouse(GameState *state, const ExMessage *msg)
 		s_mouse_pressed = -1;
 		return;
 	}
-	if (msg->message != WM_MOUSEMOVE && msg->message != WM_LBUTTONDOWN &&
-		msg->message != WM_LBUTTONUP)
+	if (msg->type != UI_MOUSE_MOVE && msg->type != UI_MOUSE_LBUTTON_DOWN &&
+		msg->type != UI_MOUSE_LBUTTON_UP)
 		return;
 
 	hit = pause_hit_button(msg->x, msg->y);
-	if (msg->message == WM_MOUSEMOVE) {
+	if (msg->type == UI_MOUSE_MOVE) {
 		if (hit >= 0)
 			state->pause_choice = hit;
-	} else if (msg->message == WM_LBUTTONDOWN) {
+	} else if (msg->type == UI_MOUSE_LBUTTON_DOWN) {
 		s_mouse_pressed = hit;
 		if (hit >= 0)
 			state->pause_choice = hit;
@@ -1077,7 +1094,7 @@ static void handle_pause_mouse(GameState *state, const ExMessage *msg)
 }
 
 /* 结算框的鼠标交互：悬停即选中，左键按下并在同一按钮上抬起时触发 */
-static void handle_mouse(GameState *state, const ExMessage *msg)
+static void handle_mouse(GameState *state, const UiMouseEvent *msg)
 {
 	int hit;
 
@@ -1085,15 +1102,15 @@ static void handle_mouse(GameState *state, const ExMessage *msg)
 		s_mouse_pressed = -1;
 		return;
 	}
-	if (msg->message != WM_MOUSEMOVE && msg->message != WM_LBUTTONDOWN &&
-		msg->message != WM_LBUTTONUP)
+	if (msg->type != UI_MOUSE_MOVE && msg->type != UI_MOUSE_LBUTTON_DOWN &&
+		msg->type != UI_MOUSE_LBUTTON_UP)
 		return;
 
 	hit = dialog_hit_button(state, msg->x, msg->y);
-	if (msg->message == WM_MOUSEMOVE) {
+	if (msg->type == UI_MOUSE_MOVE) {
 		if (hit >= 0)
 			state->choice = hit;
-	} else if (msg->message == WM_LBUTTONDOWN) {
+	} else if (msg->type == UI_MOUSE_LBUTTON_DOWN) {
 		s_mouse_pressed = hit;
 		if (hit >= 0)
 			state->choice = hit;
@@ -1107,7 +1124,7 @@ static void handle_mouse(GameState *state, const ExMessage *msg)
 }
 
 /* 游玩阶段的鼠标交互：圆环背包的悬停/使用/丢弃，以及传送门选点 */
-static void handle_play_mouse(GameState *state, const ExMessage *msg)
+static void handle_play_mouse(GameState *state, const UiMouseEvent *msg)
 {
 	int slot;
 
@@ -1128,7 +1145,7 @@ static void handle_play_mouse(GameState *state, const ExMessage *msg)
 		int c = in_map ? map_x / CELL_SIZE : -1;
 		int r = in_map ? map_y / CELL_SIZE : -1;
 
-		if (msg->message == WM_LBUTTONDOWN) {
+		if (msg->type == UI_MOUSE_LBUTTON_DOWN) {
 			if (in_map && portal_target_valid(state, c, r)) {
 				s_target_pressed_col = c;
 				s_target_pressed_row = r;
@@ -1136,14 +1153,14 @@ static void handle_play_mouse(GameState *state, const ExMessage *msg)
 				s_target_pressed_col = -1;
 				s_target_pressed_row = -1;
 			}
-		} else if (msg->message == WM_LBUTTONUP) {
+		} else if (msg->type == UI_MOUSE_LBUTTON_UP) {
 			if (s_target_pressed_col >= 0 && in_map &&
 				c == s_target_pressed_col && r == s_target_pressed_row &&
 				portal_target_valid(state, c, r))
 				do_portal(state, c, r);
 			s_target_pressed_col = -1;
 			s_target_pressed_row = -1;
-		} else if (msg->message == WM_RBUTTONDOWN) {
+		} else if (msg->type == UI_MOUSE_RBUTTON_DOWN) {
 			cancel_portal(state);
 		}
 		return;
@@ -1152,11 +1169,11 @@ static void handle_play_mouse(GameState *state, const ExMessage *msg)
 	if (!state->backpack_open) {
 		int can_menu = (state->gray_trans == GRAY_TRANS_NONE);
 
-		if (can_menu && (msg->message == WM_LBUTTONDOWN ||
-			msg->message == WM_LBUTTONUP)) {
+		if (can_menu && (msg->type == UI_MOUSE_LBUTTON_DOWN ||
+			msg->type == UI_MOUSE_LBUTTON_UP)) {
 			int hit = play_menu_hit(msg->x, msg->y);
 
-			if (msg->message == WM_LBUTTONDOWN) {
+			if (msg->type == UI_MOUSE_LBUTTON_DOWN) {
 				s_menu_pressed = hit;
 			} else {
 				if (s_menu_pressed && hit)
@@ -1174,17 +1191,17 @@ static void handle_play_mouse(GameState *state, const ExMessage *msg)
 	s_menu_pressed = -1;
 	slot = backpack_hit_slot(msg->x, msg->y);
 
-	if (msg->message == WM_LBUTTONDOWN) {
+	if (msg->type == UI_MOUSE_LBUTTON_DOWN) {
 		s_slot_pressed = slot;
 		if (slot >= 0)
 			state->selected_slot = slot;
-	} else if (msg->message == WM_LBUTTONUP) {
+	} else if (msg->type == UI_MOUSE_LBUTTON_UP) {
 		if (s_slot_pressed >= 0 && slot == s_slot_pressed)
 			use_slot_item(state, slot);
 		s_slot_pressed = -1;
-	} else if (msg->message == WM_RBUTTONDOWN) {
+	} else if (msg->type == UI_MOUSE_RBUTTON_DOWN) {
 		s_discard_pressed = slot;
-	} else if (msg->message == WM_RBUTTONUP) {
+	} else if (msg->type == UI_MOUSE_RBUTTON_UP) {
 		if (s_discard_pressed >= 0 && slot == s_discard_pressed)
 			discard_slot_item(state, slot);
 		s_discard_pressed = -1;
@@ -1193,11 +1210,11 @@ static void handle_play_mouse(GameState *state, const ExMessage *msg)
 
 static void handle_splash_keys(GameState *state, int foreground)
 {
-	int up = poll_key_edge('W', foreground) | poll_key_edge(VK_UP, foreground);
-	int down = poll_key_edge('S', foreground) | poll_key_edge(VK_DOWN, foreground);
-	int enter = poll_key_edge(VK_RETURN, foreground);
+	int up = poll_key_edge('W', foreground) | poll_key_edge(KEY_UP, foreground);
+	int down = poll_key_edge('S', foreground) | poll_key_edge(KEY_DOWN, foreground);
+	int enter = poll_key_edge(KEY_ENTER, foreground);
 
-	(void)poll_key_edge(VK_ESCAPE, foreground);
+	(void)poll_key_edge(KEY_ESCAPE, foreground);
 	poll_play_keys_inactive(foreground);
 
 	if (up || down)
@@ -1212,16 +1229,16 @@ static void handle_splash_keys(GameState *state, int foreground)
 
 static void handle_select_keys(GameState *state, int foreground)
 {
-	int left = poll_key_edge('A', foreground) | poll_key_edge(VK_LEFT, foreground);
-	int right = poll_key_edge('D', foreground) | poll_key_edge(VK_RIGHT, foreground);
-	int up = poll_key_edge('W', foreground) | poll_key_edge(VK_UP, foreground);
-	int down = poll_key_edge('S', foreground) | poll_key_edge(VK_DOWN, foreground);
-	int page_up = poll_key_edge(VK_PRIOR, foreground);
-	int page_down = poll_key_edge(VK_NEXT, foreground);
-	int home = poll_key_edge(VK_HOME, foreground);
-	int end = poll_key_edge(VK_END, foreground);
-	int enter = poll_key_edge(VK_RETURN, foreground);
-	int esc = poll_key_edge(VK_ESCAPE, foreground);
+	int left = poll_key_edge('A', foreground) | poll_key_edge(KEY_LEFT, foreground);
+	int right = poll_key_edge('D', foreground) | poll_key_edge(KEY_RIGHT, foreground);
+	int up = poll_key_edge('W', foreground) | poll_key_edge(KEY_UP, foreground);
+	int down = poll_key_edge('S', foreground) | poll_key_edge(KEY_DOWN, foreground);
+	int page_up = poll_key_edge(KEY_PAGE_UP, foreground);
+	int page_down = poll_key_edge(KEY_PAGE_DOWN, foreground);
+	int home = poll_key_edge(KEY_HOME, foreground);
+	int end = poll_key_edge(KEY_END, foreground);
+	int enter = poll_key_edge(KEY_ENTER, foreground);
+	int esc = poll_key_edge(KEY_ESCAPE, foreground);
 	int cur = state->select_choice;
 	int n = state->level_count;
 	int i;
@@ -1304,10 +1321,10 @@ static void handle_select_keys(GameState *state, int foreground)
 
 static void handle_pause_keys(GameState *state, int foreground)
 {
-	int up = poll_key_edge('W', foreground) | poll_key_edge(VK_UP, foreground);
-	int down = poll_key_edge('S', foreground) | poll_key_edge(VK_DOWN, foreground);
-	int enter = poll_key_edge(VK_RETURN, foreground);
-	int esc = poll_key_edge(VK_ESCAPE, foreground);
+	int up = poll_key_edge('W', foreground) | poll_key_edge(KEY_UP, foreground);
+	int down = poll_key_edge('S', foreground) | poll_key_edge(KEY_DOWN, foreground);
+	int enter = poll_key_edge(KEY_ENTER, foreground);
+	int esc = poll_key_edge(KEY_ESCAPE, foreground);
 
 	poll_play_keys_inactive(foreground);
 
@@ -1325,14 +1342,14 @@ static void handle_pause_keys(GameState *state, int foreground)
 
 static void handle_cleared_keys(GameState *state, int foreground)
 {
-	int left = poll_key_edge('A', foreground) | poll_key_edge(VK_LEFT, foreground);
-	int right = poll_key_edge('D', foreground) | poll_key_edge(VK_RIGHT, foreground);
-	int up = poll_key_edge('W', foreground) | poll_key_edge(VK_UP, foreground);
-	int down = poll_key_edge('S', foreground) | poll_key_edge(VK_DOWN, foreground);
-	int enter = poll_key_edge(VK_RETURN, foreground);
+	int left = poll_key_edge('A', foreground) | poll_key_edge(KEY_LEFT, foreground);
+	int right = poll_key_edge('D', foreground) | poll_key_edge(KEY_RIGHT, foreground);
+	int up = poll_key_edge('W', foreground) | poll_key_edge(KEY_UP, foreground);
+	int down = poll_key_edge('S', foreground) | poll_key_edge(KEY_DOWN, foreground);
+	int enter = poll_key_edge(KEY_ENTER, foreground);
 
 	/* 结算框不响应 Esc 关闭，仅轮询以保持按键状态同步 */
-	(void)poll_key_edge(VK_ESCAPE, foreground);
+	(void)poll_key_edge(KEY_ESCAPE, foreground);
 	poll_play_keys_inactive(foreground);
 
 	if (left)
@@ -1359,11 +1376,26 @@ static void update_visual_clock(GameState *state, unsigned long now)
 	state->visual_tick = now;
 }
 
+static void dispatch_mouse_event(GameState *state, const UiMouseEvent *ev)
+{
+	if (state->screen == SCREEN_SPLASH)
+		handle_splash_mouse(state, ev);
+	else if (state->screen == SCREEN_LEVEL_SELECT)
+		handle_select_mouse(state, ev);
+	else if (state->phase == PHASE_CLEARED)
+		handle_mouse(state, ev);
+	else if (state->phase == PHASE_PAUSED)
+		handle_pause_mouse(state, ev);
+	else if (state->phase == PHASE_PLAYING)
+		handle_play_mouse(state, ev);
+}
+
 void input_handle(GameState *state)
 {
-	ExMessage msg;
+	UiMouseEvent ev;
 	int foreground;
-	unsigned long now = GetTickCount();
+	unsigned long now = platform_now_ms();
+	int mx, my;
 
 	update_visual_clock(state, now);
 
@@ -1379,25 +1411,51 @@ void input_handle(GameState *state)
 		}
 	}
 
-	/* 抽取消息，保证 EasyX 窗口的消息队列正常流转，同时处理鼠标交互 */
-	while (peekmessage(&msg, EX_MOUSE | EX_KEY)) {
-		if (state->screen == SCREEN_SPLASH)
-			handle_splash_mouse(state, &msg);
-		else if (state->screen == SCREEN_LEVEL_SELECT)
-			handle_select_mouse(state, &msg);
-		else if (state->phase == PHASE_CLEARED)
-			handle_mouse(state, &msg);
-		else if (state->phase == PHASE_PAUSED)
-			handle_pause_mouse(state, &msg);
-		else if (state->phase == PHASE_PLAYING)
-			handle_play_mouse(state, &msg);
+	/* 每帧从 raylib 输入状态转换出等价鼠标事件：移动、左/右键按下抬起与滚轮 */
+	get_mouse_pos(&mx, &my);
+	if (mx != s_mouse_prev_x || my != s_mouse_prev_y) {
+		ev.type = UI_MOUSE_MOVE;
+		ev.x = mx;
+		ev.y = my;
+		ev.wheel = 0;
+		dispatch_mouse_event(state, &ev);
+		s_mouse_prev_x = mx;
+		s_mouse_prev_y = my;
+	}
+	ev.x = mx;
+	ev.y = my;
+	ev.wheel = 0;
+	if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT)) {
+		ev.type = UI_MOUSE_LBUTTON_DOWN;
+		dispatch_mouse_event(state, &ev);
+	}
+	if (IsMouseButtonReleased(MOUSE_BUTTON_LEFT)) {
+		ev.type = UI_MOUSE_LBUTTON_UP;
+		dispatch_mouse_event(state, &ev);
+	}
+	if (IsMouseButtonPressed(MOUSE_BUTTON_RIGHT)) {
+		ev.type = UI_MOUSE_RBUTTON_DOWN;
+		dispatch_mouse_event(state, &ev);
+	}
+	if (IsMouseButtonReleased(MOUSE_BUTTON_RIGHT)) {
+		ev.type = UI_MOUSE_RBUTTON_UP;
+		dispatch_mouse_event(state, &ev);
+	}
+	{
+		float wheel = GetMouseWheelMove();
+
+		if (wheel > 0.0f || wheel < 0.0f) {
+			ev.type = UI_MOUSE_WHEEL;
+			ev.wheel = (wheel > 0.0f) ? 1 : -1;
+			dispatch_mouse_event(state, &ev);
+		}
 	}
 
 	if (state->screen == SCREEN_GAME &&
 		state->phase != PHASE_CLEARED && state->phase != PHASE_PAUSED)
 		s_mouse_pressed = -1;
 
-	foreground = (GetForegroundWindow() == GetHWnd());
+	foreground = platform_is_foreground(GetWindowHandle());
 
 	if (state->screen == SCREEN_SPLASH) {
 		handle_splash_keys(state, foreground);
@@ -1405,10 +1463,10 @@ void input_handle(GameState *state)
 		handle_select_keys(state, foreground);
 	} else if (state->phase == PHASE_PLAYING) {
 		static const int play_keys[8] = {
-			'W', VK_UP, 'S', VK_DOWN, 'A', VK_LEFT, 'D', VK_RIGHT
+			'W', KEY_UP, 'S', KEY_DOWN, 'A', KEY_LEFT, 'D', KEY_RIGHT
 		};
-		int tab_down = foreground && (GetAsyncKeyState(VK_TAB) & 0x8000) != 0;
-		int esc_edge = poll_key_edge(VK_ESCAPE, foreground);
+		int tab_down = foreground && IsKeyDown(KEY_TAB);
+		int esc_edge = poll_key_edge(KEY_ESCAPE, foreground);
 		int closing;
 		int i;
 		int mx, my;
@@ -1416,7 +1474,7 @@ void input_handle(GameState *state)
 		/* 传送过场期间锁定全部游玩交互，仅同步按键状态 */
 		if (state->portal_anim != PORTAL_ANIM_NONE) {
 			poll_play_keys_inactive(foreground);
-			(void)poll_key_edge(VK_ESCAPE, foreground);
+			(void)poll_key_edge(KEY_ESCAPE, foreground);
 			if (!tab_down)
 				s_tab_locked = 0;
 			state->selected_slot = -1;
@@ -1528,7 +1586,7 @@ void input_handle(GameState *state)
 	} else if (state->phase == PHASE_PAUSED) {
 		handle_pause_keys(state, foreground);
 	} else if (state->phase == PHASE_FATAL) {
-		if (poll_key_edge(VK_RETURN, foreground)) {
+		if (poll_key_edge(KEY_ENTER, foreground)) {
 			if (state->fatal_from_select)
 				go_level_select(state, 1);
 			else

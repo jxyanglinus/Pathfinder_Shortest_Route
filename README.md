@@ -1,35 +1,37 @@
 # 探路者：最短路径
 
-Windows 平台基于 EasyX 的 2D 网格寻宝游戏。用 `WASD` 或方向键在可变尺寸网格中移动，收集金币与道具，抵达终点后结算步数。
+Windows 平台基于 raylib 5.5 的 2D 网格寻宝游戏。用 `WASD` 或方向键在可变尺寸网格中移动，收集金币与道具，抵达终点后结算步数。
 
 当前包含 16 关（5×5 至 22×22，前 8 关普通、后 8 关迷雾）、开屏与选关界面、局内菜单、圆环背包与三种道具（传送门装置、吸铁石、雾灯）、居中镜头、气泡 HUD 及本地存档。
 
 ## 环境依赖
 
 - Windows 系统
-- EasyX 图形库（支持 MinGW，位数与编译器一致）
-- MinGW-w64 编译器（在 Dev-C++ 5.11 自带 GCC 4.9.2 64 位验证）
-- CMake 3.26 及以上，已加入 `PATH`
+- w64devkit 工具链与 raylib 5.5 开发包（头文件与 `libraylib.a`），本机安装路径为 `D:\Program Files\raylib-w64devkit`
+- CMake 3.26 及以上与 Ninja（随 w64devkit 提供），已加入 `PATH`
 - Git（可选）
 
 ## 构建
 
-默认安装路径为 `D:\Program Files (x86)\Dev-Cpp`，路径不同时请替换对应部分。在项目根目录打开 PowerShell：
+默认 raylib 工具链目录为 `D:\Program Files\raylib-w64devkit`，路径不同时请替换对应部分并传入 `-DRAYLIB_DIR=...`。在项目根目录打开 PowerShell：
 
 ```powershell
-$env:PATH = "D:\Program Files (x86)\Dev-Cpp\MinGW64\bin;" + $env:PATH
+$env:PATH = "D:\Program Files\raylib-w64devkit\bin;" + $env:PATH
 
-cmake -S . -B build -G "MinGW Makefiles" `
-  -DCMAKE_CXX_COMPILER="D:/Program Files (x86)/Dev-Cpp/MinGW64/bin/g++.exe" `
-  -DCMAKE_MAKE_PROGRAM="D:/Program Files (x86)/Dev-Cpp/MinGW64/bin/mingw32-make.exe"
+cmake -S . -B build -G Ninja `
+  -DCMAKE_BUILD_TYPE=Release `
+  -DCMAKE_C_COMPILER="D:/Program Files/raylib-w64devkit/bin/gcc.exe" `
+  -DCMAKE_CXX_COMPILER="D:/Program Files/raylib-w64devkit/bin/g++.exe" `
+  -DRAYLIB_DIR="D:/Program Files/raylib-w64devkit"
 
 cmake --build build
 ```
 
 构建产物为 `build\Pathfinder.exe`。
 
-- 生成器必须是 `MinGW Makefiles`，且需显式指定编译器与 `mingw32-make.exe`。
-- 路径含空格和括号时保留引号，反斜杠写成正斜杠。
+- 生成器使用 `Ninja`，构建调用 w64devkit 的 `gcc`/`g++` 与 `windres`。
+- 路径含空格时保留引号，反斜杠写成正斜杠。
+- raylib 已静态链接，运行时不依赖额外 DLL。
 - 每次构建会把 `maps` 目录整体同步到 `build\maps`。
 
 ## 运行

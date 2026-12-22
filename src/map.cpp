@@ -349,36 +349,6 @@ static char *trim_inplace(char *s)
 	return s;
 }
 
-/* 关卡名在文件中按 UTF-8 保存，运行时转为 ANSI（GBK）供 EasyX 文本输出使用 */
-static void utf8_to_acp(const char *src, char *dst, int dst_size)
-{
-	int wlen;
-	wchar_t *wbuf;
-	int n;
-
-	if (dst_size <= 0)
-		return;
-
-	wlen = MultiByteToWideChar(CP_UTF8, 0, src, -1, NULL, 0);
-	if (wlen > 0) {
-		wbuf = (wchar_t *)malloc((size_t)wlen * sizeof(wchar_t));
-		if (wbuf != NULL) {
-			if (MultiByteToWideChar(CP_UTF8, 0, src, -1, wbuf, wlen) > 0) {
-				n = WideCharToMultiByte(CP_ACP, 0, wbuf, -1, dst, dst_size, NULL, NULL);
-				if (n > 0) {
-					dst[dst_size - 1] = '\0';
-					free(wbuf);
-					return;
-				}
-			}
-			free(wbuf);
-		}
-	}
-
-	snprintf(dst, (size_t)dst_size, "%s", src);
-	dst[dst_size - 1] = '\0';
-}
-
 LevelListStatus levels_load(LevelInfo *levels, int *count)
 {
 	char path[MAX_PATH];
@@ -476,7 +446,8 @@ LevelListStatus levels_load(LevelInfo *levels, int *count)
 		levels[n].id = (int)id;
 		snprintf(levels[n].map_path, sizeof(levels[n].map_path), "%s", fpath);
 		levels[n].map_path[sizeof(levels[n].map_path) - 1] = '\0';
-		utf8_to_acp(fname, levels[n].name, sizeof(levels[n].name));
+		snprintf(levels[n].name, sizeof(levels[n].name), "%s", fname);
+		levels[n].name[sizeof(levels[n].name) - 1] = '\0';
 		levels[n].map_type = mtype;
 		levels[n].unlocked = 0;
 		levels[n].cleared = 0;
