@@ -71,7 +71,7 @@
 | M6 | 已完成 | 迷雾主路径改为 GLSL 片元着色器按 4×4 像素块与 Bayer 抖动合成；保留 CPU 路径作为着色器失败兜底 |
 | M7 | 已完成 | 按键边沿改用 raylib `IsKeyPressed`，移除自维护 `s_key_prev` 与菜单按键同步轮询，保留前台与 Alt 抑制判断 |
 | M8 | 已完成 | 主循环改由 `SetTargetFPS(60)`/`EndDrawing` 控制，`platform_now_ms` 改基于 `GetTime()`；`winmm` 仅作为 raylib 内部依赖保留链接 |
-| M9 | 已完成 | 窗口图标改用 `load_window_icon` + `SetWindowIcon`；全屏改用 raylib `ToggleBorderlessWindowed()`（实测 125% DPI、1600×1000 与最大化状态下均可精确还原）；平台层仅保留 DPI 感知、IME 禁用与前台判断辅助 |
+| M9 | 已完成（保留 Win32 全屏） | 窗口图标改用 `load_window_icon` + `SetWindowIcon`；全屏先评估 raylib `ToggleBorderlessWindowed()`，但实测 Windows 全屏切换后 GL 帧缓冲/视口未同步、画面停留在旧尺寸左上角，最终保留 `platform_toggle_fullscreen` 的 Win32 无边框全屏（可触发正常 WM_SIZE 更新视口并精确还原）；平台层保留 DPI 感知、IME 禁用、前台判断与全屏辅助 |
 | M10 | 已完成 | `map.cpp` 移除 `<windows.h>`，改用 `GetApplicationDirectory`、`LoadFileData`、`SaveFileText` |
 | M11 | 已完成 | 新增 `render_shutdown` 释放字体、精灵、图集、背景、迷雾、着色器与离屏画布资源 |
 | M12 | 已完成 | 玩法世界空间改用独立 `Camera2D`（整数 target 保持像素对齐），世界层以 `BeginMode2D/EndMode2D` 按世界坐标绘制；鼠标选点用 `GetScreenToWorld2D`，迷雾等屏幕叠加层用 `GetWorldToScreen2D` |

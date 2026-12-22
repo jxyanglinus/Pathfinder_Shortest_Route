@@ -95,10 +95,16 @@ static void gfx_draw_canvas(RenderTexture2D rt, int x, int y)
 		(Vector2){ 0.0f, 0.0f }, 0.0f, WHITE);
 }
 
-/* 固定 1280×720 逻辑画布：所有界面按原坐标绘制到此纹理，再等比缩放呈现到窗口 */
+/* 原生分辨率视口画布：按窗口尺寸等比计算设备像素视口，逻辑坐标在视口相机下直接按设备像素渲染 */
 static RenderTexture2D s_frame_rt = { 0 };
+static int s_view_w = WIN_W;
+static int s_view_h = WIN_H;
+static float s_render_scale = 1.0f;
+static int s_view_ready = 0;
 
-/* 固定视口呈现相机：目标为 1280×720 逻辑视口中心，偏移为窗口中心，zoom 按窗口等比缩放 */
+static void gfx_release_font_styles(void);
+
+/* 呈现/输入换算相机：目标为 1280×720 逻辑视口中心，偏移为窗口中心，zoom 按窗口等比缩放 */
 static Camera2D gfx_present_camera(void)
 {
 	int sw = GetScreenWidth();
@@ -133,10 +139,61 @@ void screen_to_logical(int sx, int sy, int *lx, int *ly)
 		*ly = (int)floorf(world.y);
 }
 
+/* 视口相机：逻辑坐标 (0,0)-(1280,720) 映射到原生视口纹理的像素范围 */
+static Camera2D gfx_viewport_camera(void)
+{
+	Camera2D cam;
+
+	cam.offset = (Vector2){ 0.0f, 0.0f };
+	cam.target = (Vector2){ 0.0f, 0.0f };
+	cam.rotation = 0.0f;
+	cam.zoom = s_render_scale;
+	return cam;
+}
+
 static void gfx_ensure_frame_rt(void)
 {
-	if (s_frame_rt.id == 0) {
-		s_frame_rt = LoadRenderTexture(WIN_W, WIN_H);
+	int sw = GetScreenWidth();
+	int sh = GetScreenHeight();
+	float scale, zoom;
+	int vw, vh;
+
+	if (sw <= 0)
+		sw = WIN_W;
+	if (sh <= 0)
+		sh = WIN_H;
+	scale = (float)sw / (float)WIN_W;
+	if ((float)sh / (float)WIN_H < scale)
+		scale = (float)sh / (float)WIN_H;
+	if (scale <= 0.0f)
+		scale = 1.0f;
+	vw = (int)floorf((float)WIN_W * scale + 0.5f);
+	vh = (int)floorf((float)WIN_H * scale + 0.5f);
+	if (vw < 1)
+		vw = 1;
+	if (vh < 1)
+		vh = 1;
+	if (vw > sw)
+		vw = sw;
+	if (vh > sh)
+		vh = sh;
+	zoom = (float)vw / (float)WIN_W;
+	if ((float)vh / (float)WIN_H < zoom)
+		zoom = (float)vh / (float)WIN_H;
+	if (!s_view_ready || fabsf(zoom - s_render_scale) > 0.0001f) {
+		if (s_view_ready)
+			gfx_release_font_styles();
+		s_render_scale = zoom;
+	}
+	s_view_w = vw;
+	s_view_h = vh;
+	s_view_ready = 1;
+	if (s_frame_rt.id == 0 || s_frame_rt.texture.width != vw || s_frame_rt.texture.height != vh) {
+		if (s_frame_rt.id != 0) {
+			UnloadRenderTexture(s_frame_rt);
+			s_frame_rt.id = 0;
+		}
+		s_frame_rt = LoadRenderTexture(vw, vh);
 		if (s_frame_rt.id != 0)
 			SetTextureFilter(s_frame_rt.texture, TEXTURE_FILTER_POINT);
 	}
@@ -144,17 +201,18 @@ static void gfx_ensure_frame_rt(void)
 
 static void gfx_present_frame(void)
 {
-	Camera2D cam;
+	int sw, sh, ox, oy;
 
 	if (s_frame_rt.id == 0 || GetScreenWidth() <= 0 || GetScreenHeight() <= 0)
 		return;
-	cam = gfx_present_camera();
-	BeginMode2D(cam);
+	sw = GetScreenWidth();
+	sh = GetScreenHeight();
+	ox = (sw - s_view_w) / 2;
+	oy = (sh - s_view_h) / 2;
 	DrawTexturePro(s_frame_rt.texture,
-		(Rectangle){ 0.0f, 0.0f, (float)WIN_W, (float)-WIN_H },
-		(Rectangle){ 0.0f, 0.0f, (float)WIN_W, (float)WIN_H },
+		(Rectangle){ 0.0f, 0.0f, (float)s_view_w, -(float)s_view_h },
+		(Rectangle){ (float)ox, (float)oy, (float)s_view_w, (float)s_view_h },
 		(Vector2){ 0.0f, 0.0f }, 0.0f, WHITE);
-	EndMode2D();
 }
 
 static int s_text_height = 18;
@@ -346,6 +404,7 @@ static void gfx_round_box_stroke(int x1, int y1, int x2, int y2, int ew, int eh,
 
 typedef struct GfxFontStyle {
 	int height;
+	int device_height;
 	int owns_font;
 	int line_height;
 	Font font;
@@ -443,15 +502,49 @@ static Font gfx_load_crisp_font(const char *path, int height)
 	return font;
 }
 
+static void gfx_release_font_styles(void)
+{
+	GfxFontStyle *st = s_font_styles;
+
+	while (st != NULL) {
+		GfxFontStyle *next = st->next;
+
+		if (st->owns_font && st->font.texture.id != 0)
+			UnloadFont(st->font);
+		free(st);
+		st = next;
+	}
+	s_font_styles = NULL;
+}
+
+/* 与当前渲染比例匹配的设备像素字号，用于按原生分辨率生成字形并 1:1 绘制 */
+static float gfx_text_draw_size(const GfxFontStyle *st)
+{
+	if (st->owns_font && st->font.baseSize > 0)
+		return (float)st->font.baseSize / s_render_scale;
+	return (float)st->height;
+}
+
+static int gfx_bold_px(void)
+{
+	int px = (int)floorf(s_render_scale + 0.5f);
+
+	return (px > 0) ? px : 1;
+}
+
 static GfxFontStyle *gfx_get_style(int height, int weight)
 {
 	GfxFontStyle *st;
 	char path[1024];
 	const char *dir;
+	int device_h;
 
 	(void)weight;
+	device_h = (int)floorf((float)height * s_render_scale + 0.5f);
+	if (device_h < 1)
+		device_h = 1;
 	for (st = s_font_styles; st != NULL; st = st->next) {
-		if (st->height == height)
+		if (st->height == height && st->device_height == device_h)
 			return st;
 	}
 	st = (GfxFontStyle *)calloc(1, sizeof(GfxFontStyle));
@@ -459,6 +552,7 @@ static GfxFontStyle *gfx_get_style(int height, int weight)
 		return NULL;
 	gfx_build_font_codepoints();
 	st->height = height;
+	st->device_height = device_h;
 	st->line_height = height;
 	dir = GetApplicationDirectory();
 	if (dir == NULL)
@@ -466,7 +560,7 @@ static GfxFontStyle *gfx_get_style(int height, int weight)
 	snprintf(path, sizeof(path), "%s%s", dir, GFX_FONT_REL_PATH);
 	path[sizeof(path) - 1] = '\0';
 	if (FileExists(path)) {
-		st->font = gfx_load_crisp_font(path, height);
+		st->font = gfx_load_crisp_font(path, device_h);
 		if (st->font.texture.id != 0)
 			st->owns_font = 1;
 	}
@@ -482,7 +576,9 @@ static GfxFontStyle *gfx_get_style(int height, int weight)
 static int gfx_measure_run(GfxFontStyle *st, const char *text, int len, int weight)
 {
 	int i = 0;
-	int w = 0;
+	double total = 0.0;
+	double font_size = (double)gfx_text_draw_size(st);
+	double base_size = (st->font.baseSize > 0) ? (double)st->font.baseSize : 1.0;
 
 	while (i < len) {
 		int size = 0;
@@ -494,11 +590,15 @@ static int gfx_measure_run(GfxFontStyle *st, const char *text, int len, int weig
 		i += size;
 		index = GetGlyphIndex(st->font, cp);
 		if (index >= 0 && index < st->font.glyphCount)
-			w += st->font.glyphs[index].advanceX;
+			total += (double)st->font.glyphs[index].advanceX * (font_size / base_size);
 	}
-	if (weight >= FW_BOLD)
-		w += 1;
-	return w;
+	{
+		int w = (int)floor(total + 0.5);
+
+		if (weight >= FW_BOLD)
+			w += 1;
+		return w;
+	}
 }
 
 static int gfx_text_width(const char *text)
@@ -545,11 +645,17 @@ static void gfx_draw_text_run(GfxFontStyle *st, const char *text, int len,
 	buf[len] = '\0';
 	if (len == 0)
 		return;
-	DrawTextEx(st->font, buf, (Vector2){ (float)x, (float)y },
-		(float)st->height, 0.0f, color);
-	if (weight >= FW_BOLD)
-		DrawTextEx(st->font, buf, (Vector2){ (float)x + 1.0f, (float)y },
-			(float)st->height, 0.0f, color);
+	{
+		float font_size = gfx_text_draw_size(st);
+		float sx = floorf((float)x * s_render_scale + 0.5f) / s_render_scale;
+		float sy = floorf((float)y * s_render_scale + 0.5f) / s_render_scale;
+
+		DrawTextEx(st->font, buf, (Vector2){ sx, sy }, font_size, 0.0f, color);
+		if (weight >= FW_BOLD)
+			DrawTextEx(st->font, buf,
+				(Vector2){ sx + (float)gfx_bold_px() / s_render_scale, sy },
+				font_size, 0.0f, color);
+	}
 }
 
 static void gfx_text_out(int x, int y, const char *text, Color color)
@@ -602,12 +708,18 @@ static void gfx_draw_symbol_centered(int cx, int cy, int height, int weight,
 		src = (Rectangle){ rec.x + rec.width, rec.y, -rec.width, rec.height };
 	else
 		src = (Rectangle){ rec.x, rec.y, rec.width, rec.height };
-	dst = (Rectangle){ (float)(cx - dest_w / 2), (float)(cy - dest_h / 2),
-		(float)dest_w, (float)dest_h };
+	{
+		float dev_x = floorf((float)cx * s_render_scale - (float)dest_w * 0.5f + 0.5f);
+		float dev_y = floorf((float)cy * s_render_scale - (float)dest_h * 0.5f + 0.5f);
+
+		dst = (Rectangle){ dev_x / s_render_scale, dev_y / s_render_scale,
+			(float)dest_w / s_render_scale, (float)dest_h / s_render_scale };
+	}
 	DrawTexturePro(st->font.texture, src, dst, (Vector2){ 0.0f, 0.0f }, 0.0f, fg);
 	if (weight >= FW_BOLD)
 		DrawTexturePro(st->font.texture, src,
-			(Rectangle){ dst.x + 1.0f, dst.y, dst.width, dst.height },
+			(Rectangle){ dst.x + (float)gfx_bold_px() / s_render_scale, dst.y,
+				dst.width, dst.height },
 			(Vector2){ 0.0f, 0.0f }, 0.0f, fg);
 }
 
@@ -618,6 +730,17 @@ static Camera2D s_world_cam = { 0 };
 static Vector2 world_to_screen_point(double wx, double wy)
 {
 	return GetWorldToScreen2D((Vector2){ (float)wx, (float)wy }, s_world_cam);
+}
+
+/* 世界图层绘制相机：把逻辑世界相机叠加视口缩放，直接在原生分辨率纹理中按设备像素绘制 */
+static Camera2D gfx_world_draw_camera(void)
+{
+	Camera2D cam = s_world_cam;
+
+	cam.offset.x *= s_render_scale;
+	cam.offset.y *= s_render_scale;
+	cam.zoom *= s_render_scale;
+	return cam;
 }
 
 static void ring_slot_center(int index, int *cx, int *cy)
@@ -2605,7 +2728,7 @@ static void draw_portal_overlay(const GameState *state)
 	int tw, th, bx, by;
 
 	/* 高亮格属于玩法世界空间，使用世界相机直接按世界坐标绘制 */
-	BeginMode2D(s_world_cam);
+	BeginMode2D(gfx_world_draw_camera());
 	for (dr = -2; dr <= 2; dr++)
 		for (dc = -2; dc <= 2; dc++) {
 			int c = state->player_col + dc;
@@ -2634,6 +2757,7 @@ static void draw_portal_overlay(const GameState *state)
 			}
 		}
 	EndMode2D();
+	BeginMode2D(gfx_viewport_camera());
 
 	ui_font(22, FW_BOLD);
 	tw = gfx_text_width(tip);
@@ -2939,8 +3063,17 @@ static const char *GRAY_SHADER_FS =
 
 static void gfx_ensure_scene_rt(void)
 {
-	if (s_scene_rt.id == 0)
-		s_scene_rt = LoadRenderTexture(WIN_W, WIN_H);
+	gfx_ensure_frame_rt();
+	if (s_scene_rt.id != 0 &&
+		(s_scene_rt.texture.width != s_view_w || s_scene_rt.texture.height != s_view_h)) {
+		UnloadRenderTexture(s_scene_rt);
+		s_scene_rt.id = 0;
+	}
+	if (s_scene_rt.id == 0) {
+		s_scene_rt = LoadRenderTexture(s_view_w, s_view_h);
+		if (s_scene_rt.id != 0)
+			SetTextureFilter(s_scene_rt.texture, TEXTURE_FILTER_POINT);
+	}
 }
 
 static int gfx_ensure_gray_shader(void)
@@ -2968,17 +3101,23 @@ static int gfx_ensure_gray_shader(void)
 /* 把已绘制到离屏场景纹理的内容贴回屏幕；灰度过渡期间由着色器按像素块去色并叠加黑环 */
 static void gfx_draw_scene_to_screen(double radius)
 {
+	Rectangle src;
+	Rectangle dst;
+
 	if (s_scene_rt.id == 0)
 		return;
+	src = (Rectangle){ 0.0f, 0.0f, (float)s_scene_rt.texture.width,
+		-(float)s_scene_rt.texture.height };
+	dst = (Rectangle){ 0.0f, 0.0f, (float)WIN_W, (float)WIN_H };
 	if (radius > 0.01 && gfx_ensure_gray_shader()) {
 		float r = (float)radius;
 
 		SetShaderValue(s_gray_shader, s_gray_radius_loc, &r, SHADER_UNIFORM_FLOAT);
 		BeginShaderMode(s_gray_shader);
-		gfx_draw_canvas(s_scene_rt, 0, 0);
+		DrawTexturePro(s_scene_rt.texture, src, dst, (Vector2){ 0.0f, 0.0f }, 0.0f, WHITE);
 		EndShaderMode();
 	} else {
-		gfx_draw_canvas(s_scene_rt, 0, 0);
+		DrawTexturePro(s_scene_rt.texture, src, dst, (Vector2){ 0.0f, 0.0f }, 0.0f, WHITE);
 	}
 }
 
@@ -3083,6 +3222,7 @@ static int fog_quantize_block(int bx, int by, unsigned char vis)
 static Shader s_fog_shader = { 0 };
 static int s_fog_shader_state = 0;
 static int s_fog_res_loc = -1;
+static int s_fog_scale_loc = -1;
 static int s_fog_count_loc = -1;
 static int s_fog_circles_loc = -1;
 static int s_fog_color_loc = -1;
@@ -3106,6 +3246,7 @@ static const char *FOG_SHADER_FS =
 	"in vec2 fragTexCoord;\n"
 	"in vec4 fragColor;\n"
 	"uniform vec2 resolution;\n"
+	"uniform float viewScale;\n"
 	"uniform int circleCount;\n"
 	"uniform vec4 circles[64];\n"
 	"uniform vec3 fogColor;\n"
@@ -3116,8 +3257,8 @@ static const char *FOG_SHADER_FS =
 	"    3.0, 11.0, 1.0, 9.0,\n"
 	"    15.0, 7.0, 13.0, 5.0);\n"
 	"void main() {\n"
-	"    vec2 block = vec2(floor(gl_FragCoord.x / 4.0),\n"
-	"        floor((resolution.y - gl_FragCoord.y) / 4.0));\n"
+	"    vec2 logical = vec2(gl_FragCoord.x, resolution.y - gl_FragCoord.y) / viewScale;\n"
+	"    vec2 block = floor(logical / 4.0);\n"
 	"    vec2 center = block * 4.0 + 2.0;\n"
 	"    float vis = 0.0;\n"
 	"    for (int i = 0; i < 64; i++) {\n"
@@ -3158,6 +3299,7 @@ static int gfx_ensure_fog_shader(void)
 		return 0;
 	}
 	s_fog_res_loc = GetShaderLocation(s_fog_shader, "resolution");
+	s_fog_scale_loc = GetShaderLocation(s_fog_shader, "viewScale");
 	s_fog_count_loc = GetShaderLocation(s_fog_shader, "circleCount");
 	s_fog_circles_loc = GetShaderLocation(s_fog_shader, "circles");
 	s_fog_color_loc = GetShaderLocation(s_fog_shader, "fogColor");
@@ -3191,7 +3333,8 @@ static void apply_fog_mask_gpu(const GameState *state)
 	Vector4 circles[FOG_MAX_CIRCLES];
 	int count = 0;
 	int r, c;
-	Vector2 res = { (float)WIN_W, (float)WIN_H };
+	Vector2 res = { (float)s_view_w, (float)s_view_h };
+	float scale_val = s_render_scale;
 	float fog_col[3];
 
 	memset(circles, 0, sizeof(circles));
@@ -3227,6 +3370,7 @@ static void apply_fog_mask_gpu(const GameState *state)
 	fog_col[1] = (float)COL_FOG.g / 255.0f;
 	fog_col[2] = (float)COL_FOG.b / 255.0f;
 	SetShaderValue(s_fog_shader, s_fog_res_loc, &res, SHADER_UNIFORM_VEC2);
+	SetShaderValue(s_fog_shader, s_fog_scale_loc, &scale_val, SHADER_UNIFORM_FLOAT);
 	SetShaderValue(s_fog_shader, s_fog_count_loc, &count, SHADER_UNIFORM_INT);
 	SetShaderValueV(s_fog_shader, s_fog_circles_loc, circles,
 		SHADER_UNIFORM_VEC4, FOG_MAX_CIRCLES);
@@ -4851,17 +4995,19 @@ static void draw_fatal(const GameState *state)
 static void draw_gameplay_base(const GameState *state, int portal_active)
 {
 	/* 地图与迷雾分离：世界层在玩法 Camera2D 下按世界坐标绘制，迷雾保持在逻辑屏幕空间叠加 */
-	BeginMode2D(s_world_cam);
+	BeginMode2D(gfx_world_draw_camera());
 	draw_map(state);
 	EndMode2D();
+	BeginMode2D(gfx_viewport_camera());
 	if (state->current_level >= 0 && state->current_level < state->level_count &&
 		state->levels[state->current_level].map_type == MAP_TYPE_FOG)
 		apply_fog_mask(state);
-	BeginMode2D(s_world_cam);
+	BeginMode2D(gfx_world_draw_camera());
 	draw_magnet_coins(state);
 	if (!portal_active)
 		draw_player(state);
 	EndMode2D();
+	BeginMode2D(gfx_viewport_camera());
 	if (state->phase == PHASE_PLAYING && !portal_active) {
 		draw_prompt(state);
 		draw_tab_hint(state);
@@ -4886,7 +5032,7 @@ static void draw_gameplay_overlays(const GameState *state, int portal_active)
 				PORTAL_GROUND_Y_OFFSET;
 
 			/* 传送门与角色属于世界空间，使用玩法相机直接按世界坐标绘制在灰度层之上 */
-			BeginMode2D(s_world_cam);
+			BeginMode2D(gfx_world_draw_camera());
 			draw_portal_floor(dcx, dcy, scale, 1, now);
 			draw_portal_floor(scx, scy, scale, 0, now);
 			/* 角色始终位于门体前沿高光弧之上，下沉与升起仅按门底边缘裁剪 */
@@ -4894,6 +5040,7 @@ static void draw_gameplay_overlays(const GameState *state, int portal_active)
 			draw_portal_front_rim(scx, scy, scale, 0);
 			draw_player(state);
 			EndMode2D();
+			BeginMode2D(gfx_viewport_camera());
 		} else if (state->portal_targeting) {
 			draw_portal_overlay(state);
 		} else if (state->backpack_open || ring_anim_closing_active(state)) {
@@ -4920,23 +5067,31 @@ void render_frame(const GameState *state)
 {
 	double gray_radius = 0.0;
 	int portal_active = (state->portal_anim != PORTAL_ANIM_NONE);
+	Camera2D view_cam;
 
 	gfx_ensure_frame_rt();
+	view_cam = gfx_viewport_camera();
 
 	if (state->screen == SCREEN_SPLASH) {
 		BeginTextureMode(s_frame_rt);
 		ClearBackground(BLACK);
+		BeginMode2D(view_cam);
 		draw_splash(state);
+		EndMode2D();
 		EndTextureMode();
 	} else if (state->screen == SCREEN_LEVEL_SELECT) {
 		BeginTextureMode(s_frame_rt);
 		ClearBackground(BLACK);
+		BeginMode2D(view_cam);
 		draw_level_select(state);
+		EndMode2D();
 		EndTextureMode();
 	} else if (state->phase == PHASE_FATAL) {
 		BeginTextureMode(s_frame_rt);
 		ClearBackground(BLACK);
+		BeginMode2D(view_cam);
 		draw_fatal(state);
+		EndMode2D();
 		EndTextureMode();
 	} else {
 		s_world_cam = game_world_camera(state);
@@ -4957,22 +5112,28 @@ void render_frame(const GameState *state)
 		}
 
 		if (gray_radius > 0.5) {
-			/* 灰度过渡：基础画面先画到离屏纹理，再经着色器去色后写入逻辑画布 */
+			/* 灰度过渡：基础画面先画到原生分辨率离屏纹理，再经着色器去色后写入视口画布 */
 			gfx_ensure_scene_rt();
 			BeginTextureMode(s_scene_rt);
 			ClearBackground(BLACK);
+			BeginMode2D(view_cam);
 			draw_gameplay_base(state, portal_active);
+			EndMode2D();
 			EndTextureMode();
 			BeginTextureMode(s_frame_rt);
 			ClearBackground(BLACK);
+			BeginMode2D(view_cam);
 			gfx_draw_scene_to_screen(gray_radius);
 			draw_gameplay_overlays(state, portal_active);
+			EndMode2D();
 			EndTextureMode();
 		} else {
 			BeginTextureMode(s_frame_rt);
 			ClearBackground(BLACK);
+			BeginMode2D(view_cam);
 			draw_gameplay_base(state, portal_active);
 			draw_gameplay_overlays(state, portal_active);
+			EndMode2D();
 			EndTextureMode();
 		}
 	}
@@ -4985,17 +5146,7 @@ void render_frame(const GameState *state)
 
 void render_shutdown(void)
 {
-	GfxFontStyle *st = s_font_styles;
-
-	while (st != NULL) {
-		GfxFontStyle *next = st->next;
-
-		if (st->owns_font && st->font.texture.id != 0)
-			UnloadFont(st->font);
-		free(st);
-		st = next;
-	}
-	s_font_styles = NULL;
+	gfx_release_font_styles();
 
 	{
 		int s, tail, ear, blink;
