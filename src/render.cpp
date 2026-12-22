@@ -103,11 +103,13 @@ static void gfx_draw_canvas(RenderTexture2D rt, int x, int y)
 /* 固定 1280×720 逻辑画布：所有界面按原坐标绘制到此纹理，再等比缩放呈现到窗口 */
 static RenderTexture2D s_frame_rt = { 0 };
 
-static float gfx_present_scale(float *off_x, float *off_y)
+/* 固定视口呈现相机：目标为 1280×720 逻辑视口中心，偏移为窗口中心，zoom 按窗口等比缩放 */
+static Camera2D gfx_present_camera(void)
 {
 	int sw = GetScreenWidth();
 	int sh = GetScreenHeight();
 	float sx, sy, scale;
+	Camera2D cam;
 
 	if (sw <= 0)
 		sw = WIN_W;
@@ -118,22 +120,22 @@ static float gfx_present_scale(float *off_x, float *off_y)
 	scale = (sx < sy) ? sx : sy;
 	if (scale <= 0.0f)
 		scale = 1.0f;
-	if (off_x != NULL)
-		*off_x = ((float)sw - (float)WIN_W * scale) * 0.5f;
-	if (off_y != NULL)
-		*off_y = ((float)sh - (float)WIN_H * scale) * 0.5f;
-	return scale;
+	cam.offset = (Vector2){ (float)sw * 0.5f, (float)sh * 0.5f };
+	cam.target = (Vector2){ (float)WIN_W * 0.5f, (float)WIN_H * 0.5f };
+	cam.rotation = 0.0f;
+	cam.zoom = scale;
+	return cam;
 }
 
 void screen_to_logical(int sx, int sy, int *lx, int *ly)
 {
-	float off_x, off_y, scale;
+	Camera2D cam = gfx_present_camera();
+	Vector2 world = GetScreenToWorld2D((Vector2){ (float)sx, (float)sy }, cam);
 
-	scale = gfx_present_scale(&off_x, &off_y);
 	if (lx != NULL)
-		*lx = (int)floorf(((float)sx - off_x) / scale);
+		*lx = (int)floorf(world.x);
 	if (ly != NULL)
-		*ly = (int)floorf(((float)sy - off_y) / scale);
+		*ly = (int)floorf(world.y);
 }
 
 static void gfx_ensure_frame_rt(void)
@@ -147,17 +149,17 @@ static void gfx_ensure_frame_rt(void)
 
 static void gfx_present_frame(void)
 {
-	int sw = GetScreenWidth();
-	int sh = GetScreenHeight();
-	float off_x, off_y, scale;
+	Camera2D cam;
 
-	if (s_frame_rt.id == 0 || sw <= 0 || sh <= 0)
+	if (s_frame_rt.id == 0 || GetScreenWidth() <= 0 || GetScreenHeight() <= 0)
 		return;
-	scale = gfx_present_scale(&off_x, &off_y);
+	cam = gfx_present_camera();
+	BeginMode2D(cam);
 	DrawTexturePro(s_frame_rt.texture,
 		(Rectangle){ 0.0f, 0.0f, (float)WIN_W, (float)-WIN_H },
-		(Rectangle){ off_x, off_y, (float)WIN_W * scale, (float)WIN_H * scale },
+		(Rectangle){ 0.0f, 0.0f, (float)WIN_W, (float)WIN_H },
 		(Vector2){ 0.0f, 0.0f }, 0.0f, WHITE);
+	EndMode2D();
 }
 
 static Color gfx_col(COLORREF c)

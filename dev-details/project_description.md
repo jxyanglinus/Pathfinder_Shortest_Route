@@ -436,7 +436,7 @@ maps/
 - 所有头文件在 `include` 目录下实现，命名 `xxx.h`。
 - 所有构建输出文件都在 `build` 目录下。
 - 每次构建都同步地图文件到可执行文件旁。
-- 渲染统一使用 raylib：所有界面按固定 1280×720 逻辑坐标绘制到一个离屏 `RenderTexture2D`，再双线性等比缩放居中呈现到窗口（黑边补纯黑）；地砖与开屏背景预生成为 `RenderTexture2D`，迷雾为 320×180 RGBA 纹理点采样放大 4 倍叠加，黑白去色过渡为全屏 `RenderTexture2D` 加 GLSL 着色器按 4px 块合成；避免每帧逐像素读回。离屏资源在 `render_init` 预创建，避免在逻辑画布绘制期间嵌套切换渲染目标；鼠标交互统一通过 `screen_to_logical` 换算到逻辑坐标。
+- 渲染统一使用 raylib：所有界面按固定 1280×720 逻辑坐标绘制到一个离屏 `RenderTexture2D`，再通过 `Camera2D`（`target` 为逻辑视口中心、`offset` 为窗口中心、`zoom` 取窗口等比缩放系数）双线性缩放居中呈现到窗口（黑边补纯黑）；地砖与开屏背景预生成为 `RenderTexture2D`，迷雾为 320×180 RGBA 纹理点采样放大 4 倍叠加，黑白去色过渡为全屏 `RenderTexture2D` 加 GLSL 着色器按 4px 块合成；避免每帧逐像素读回。离屏资源在 `render_init` 预创建，避免在逻辑画布绘制期间嵌套切换渲染目标；鼠标交互统一通过 `screen_to_logical`（基于同一呈现 `Camera2D` 与 `GetScreenToWorld2D`）换算到逻辑坐标。
 
 ### 7.3 地图来源
 

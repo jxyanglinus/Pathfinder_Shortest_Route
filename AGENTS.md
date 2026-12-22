@@ -31,7 +31,7 @@ cmake --build build
 - 中文字体沿用像素风方案：在 `platform.cpp` 中用 GDI 非抗锯齿“微软雅黑”按需烘焙白色字形位图，写入 raylib 字体图集纹理，再由 `render.cpp` 着色绘制；改动中文文案后需实机确认不乱码与排版正确。
 - 输入统一通过 raylib 状态轮询（`IsKeyDown`、`GetMousePosition`、`IsMouseButtonPressed/Released`、`GetMouseWheelMove`）转换为 `UiMouseEvent` 与按键边沿，并仅在窗口为前台时生效；保留 `platform_disable_ime` 等输入法处理，避免中文输入法拦截。raylib 默认 Esc 会退出，需保持 `SetExitKey(KEY_NULL)`。
 - 主循环为固定约 60 帧高精度计时（QPC 辅助函数仍在 `platform.cpp`），动效与过渡按真实时间推进；暂停时需冻结相关计时，恢复时补偿起始时间戳，避免动画跳变。
-- 窗口为可自由缩放/最大化（最小客户区 640×360），但游戏逻辑坐标、相机与全部界面始终固定在 1280×720 逻辑视口；`render_frame` 先把画面画到固定 `RenderTexture2D` 逻辑画布，再双线性等比缩放居中呈现到实际窗口，比例不一致处补纯黑，禁止通过扩大渲染范围暴露更多地图。新增绘制必须使用逻辑坐标，不要按实际窗口尺寸重排布局。`render_init` 负责预创建离屏画布、开屏背景与地砖缓存，避免在逻辑画布绘制期间嵌套 `BeginTextureMode`。全屏快捷键 `F11`/`Alt+Enter` 通过 `platform_toggle_fullscreen` 用 Win32 无边框全屏实现（不要使用 raylib `ToggleFullscreen`），并保持 `poll_key_edge` 在 Alt 按下时抑制 `Enter` 确认。鼠标位置必须通过 `screen_to_logical` 换算为逻辑坐标后再参与命中与悬停。
+- 窗口为可自由缩放/最大化（最小客户区 640×360），但游戏逻辑坐标、相机与全部界面始终固定在 1280×720 逻辑视口；`render_frame` 先把画面画到固定 `RenderTexture2D` 逻辑画布，再用 `Camera2D`（`target` 为逻辑视口中心、`offset` 为窗口中心、`zoom` 取等比缩放系数）绘制到实际窗口，窗口比例不一致处补纯黑，禁止通过扩大渲染范围暴露更多地图。新增绘制必须使用逻辑坐标，不要按实际窗口尺寸重排布局。`render_init` 负责预创建离屏画布、开屏背景与地砖缓存，避免在逻辑画布绘制期间嵌套 `BeginTextureMode`。全屏快捷键 `F11`/`Alt+Enter` 通过 `platform_toggle_fullscreen` 用 Win32 无边框全屏实现（不要使用 raylib `ToggleFullscreen`），并保持 `poll_key_edge` 在 Alt 按下时抑制 `Enter` 确认。鼠标位置必须通过 `screen_to_logical`（基于同一呈现 `Camera2D` 与 `GetScreenToWorld2D`）换算为逻辑坐标后再参与命中与悬停。
 - 地图与存档只从可执行文件所在目录读取（`build_exe_path`），不要依赖当前工作目录。
 - 存档 `build/save.txt` 为运行期生成，不提交；地图加载与校验规则见 `project_description.md` 第 3 节，修改地图后需保证通过校验。
 - 渲染性能：避免逐像素读回混合；地砖与开屏背景使用 `RenderTexture2D` 缓存，迷雾遮罩使用 320×180 RGBA 纹理点采样放大 4 倍后叠加，黑白去色过渡使用全屏 `RenderTexture2D` 与 GLSL 片元着色器按 4px 块合成。
