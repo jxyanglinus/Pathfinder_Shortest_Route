@@ -58,6 +58,9 @@
 /* 石钥开启符文石门的视觉动画时长 */
 #define DOOR_UNLOCK_MS 380
 
+/* 无石钥撞门时符文石门抖动/红闪反馈时长 */
+#define DOOR_BUMP_MS 420
+
 /* 地图文件中的网格字符 */
 #define TILE_EMPTY  '0'
 #define TILE_WALL   '1'
@@ -313,6 +316,11 @@ typedef struct {
 	unsigned long door_anim_start;
 	int door_anim_col;
 	int door_anim_row;
+	unsigned long door_notice_until;
+	int door_bump_active;
+	unsigned long door_bump_start;
+	int door_bump_col;
+	int door_bump_row;
 	int quit;
 	int backpack[BACKPACK_SLOTS];
 	int magnet_uses;

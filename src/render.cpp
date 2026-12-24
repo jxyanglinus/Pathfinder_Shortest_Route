@@ -2051,13 +2051,14 @@ static void draw_thorn_tile(int x0, int y0, unsigned long now, unsigned int seed
 	}
 }
 
-/* 符文石门：石质门框、双扇石板门叶、发光符文印记与门框藤蔓 */
-static void draw_door_tile(int x0, int y0, unsigned long now, unsigned int seed)
+/* 符文石门：石质门框、双扇石板门叶、发光符文印记与门框藤蔓；bump_flash 用于无钥撞门时的红闪反馈 */
+static void draw_door_tile(int x0, int y0, unsigned long now, unsigned int seed, double bump_flash)
 {
 	Color st_fill = { 0, 0, 0, 255 };
 	double pulse = 0.5 + 0.5 * sin(
 		(double)((now + (unsigned long)(seed % 16) * 151UL) % 2000UL) / 2000.0 *
 		2.0 * COIN_PI);
+	double bump = bump_flash < 0.0 ? 0.0 : (bump_flash > 1.0 ? 1.0 : bump_flash);
 	Color rune = mix_color(COL_DOOR_RUNE, COL_RGB(230, 250, 255), 0.15 + 0.6 * pulse);
 
 	/* 外框暗边与石质门框 */
@@ -2081,6 +2082,17 @@ static void draw_door_tile(int x0, int y0, unsigned long now, unsigned int seed)
 	st_fill = COL_BOULDER_EDGE;
 	screen_px(x0, y0, 12, 5, 1, 15, st_fill);
 	screen_px(x0, y0, 4, 20, 17, 1, st_fill);
+
+	/* 无石钥撞门：门叶与门框透出短促红闪，符文转为警示亮红 */
+	if (bump > 0.01) {
+		Color warn_bright = mix_color(COL_WARN, COL_RGB(255, 248, 240), 0.45);
+
+		st_fill = color_alpha(COL_WARN, bump * 0.22);
+		screen_px(x0, y0, 4, 4, 17, 17, st_fill);
+		st_fill = color_alpha(COL_WARN, bump * 0.36);
+		screen_px(x0, y0, 10, 8, 5, 7, st_fill);
+		rune = mix_color(rune, warn_bright, bump * 0.90);
+	}
 
 	/* 发光符文：菱形印记与左右刻度 */
 	st_fill = rune;
@@ -2124,6 +2136,14 @@ static unsigned long map_push_elapsed(const GameState *state, unsigned long now)
 	if (!state->push_active || state->push_start == 0 || now < state->push_start)
 		return 0;
 	return now - state->push_start;
+}
+
+static unsigned long map_door_bump_elapsed(const GameState *state, unsigned long now)
+{
+	if (!state->door_bump_active || state->door_bump_start == 0 ||
+		now < state->door_bump_start)
+		return 0;
+	return now - state->door_bump_start;
 }
 
 /* 压毁荆棘时石墩到达终点瞬间消散的少量 4px 碎屑 */
@@ -2339,6 +2359,7 @@ static void draw_map(const GameState *state)
 	/* 局内菜单暂停时冻结金币摆动、苔藓微光与孢子漂浮；使用视觉时钟保证恢复后相位连续 */
 	unsigned long now = visual_time_now(state);
 	unsigned long push_el = map_push_elapsed(state, anim_time_now(state));
+	unsigned long bump_el = map_door_bump_elapsed(state, anim_time_now(state));
 	double t = (double)(now % (unsigned long)COIN_SWING_PERIOD_MS) /
 		COIN_SWING_PERIOD_MS;
 	int r, c;
@@ -2384,9 +2405,20 @@ static void draw_map(const GameState *state)
 
 			if (tile == TILE_THORN)
 				draw_thorn_tile(x, y, now, seed);
-			else if (tile == TILE_DOOR)
-				draw_door_tile(x, y, now, seed);
-			else if (tile == TILE_KEY)
+			else if (tile == TILE_DOOR) {
+				int dx = 0;
+				double flash = 0.0;
+
+				if (state->door_bump_active && bump_el < (unsigned long)DOOR_BUMP_MS &&
+					c == state->door_bump_col && r == state->door_bump_row) {
+					double bt = (double)bump_el / (double)DOOR_BUMP_MS;
+					double damp = 1.0 - bt;
+
+					dx = (int)(sin(bt * 4.0 * COIN_PI) * 5.0 * damp);
+					flash = bt < 0.22 ? bt / 0.22 : (1.0 - bt) / 0.78;
+				}
+				draw_door_tile(x + dx, y, now, seed, flash);
+			} else if (tile == TILE_KEY)
 				draw_key_tile(x, y, c, r, now);
 		}
 
@@ -3446,6 +3478,8 @@ static void draw_prompt(const GameState *state)
 	if (platform_now_ms() < state->notice_until) {
 		text = "背包已满";
 		full = 1;
+	} else if (platform_now_ms() < state->door_notice_until) {
+		text = "需要拾取石钥才能开锁";
 	} else if (tile_to_item(state->map.tiles[state->player_row][state->player_col]) != ITEM_NONE) {
 		text = "按 F 拾取道具";
 	}

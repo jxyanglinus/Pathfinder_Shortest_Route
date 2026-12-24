@@ -160,6 +160,11 @@ void game_reset(GameState *state)
 	state->door_anim_start = 0;
 	state->door_anim_col = 0;
 	state->door_anim_row = 0;
+	state->door_notice_until = 0;
+	state->door_bump_active = 0;
+	state->door_bump_start = 0;
+	state->door_bump_col = 0;
+	state->door_bump_row = 0;
 	state->phase = PHASE_PLAYING;
 
 	for (i = 0; i < BACKPACK_SLOTS; i++)
@@ -399,6 +404,9 @@ static void start_level_failed(GameState *state, int reason)
 	state->push_destroyed = 0;
 	state->door_anim_active = 0;
 	state->door_anim_start = 0;
+	state->door_notice_until = 0;
+	state->door_bump_active = 0;
+	state->door_bump_start = 0;
 	state->backpack_open = 0;
 	state->selected_slot = -1;
 	state->portal_targeting = 0;
@@ -526,8 +534,17 @@ static void try_move(GameState *state, int dc, int dr)
 			return;
 		push_boulder = 1;
 	} else if (target == TILE_DOOR) {
-		if (state->keys_held <= 0)
+		if (state->keys_held <= 0) {
+			unsigned long bump_now = platform_now_ms();
+
+			/* 无石钥撞门：原地不动并提示需要拾取石钥开锁，同时让石门短暂抖动红闪 */
+			state->door_notice_until = bump_now + 1500;
+			state->door_bump_active = 1;
+			state->door_bump_start = bump_now;
+			state->door_bump_col = nc;
+			state->door_bump_row = nr;
 			return;
+		}
 	}
 
 	/* 步数已达上限时，再走一步有效移动即判定失败，不移动、不推墩、不消耗石钥 */
@@ -559,6 +576,9 @@ static void try_move(GameState *state, int dc, int dr)
 		/* 持石钥走入符文石门：消耗 1 把石钥并开启该格，播放开门动画 */
 		state->keys_held--;
 		state->map.tiles[nr][nc] = TILE_EMPTY;
+		state->door_notice_until = 0;
+		state->door_bump_active = 0;
+		state->door_bump_start = 0;
 		state->door_anim_active = 1;
 		state->door_anim_start = now;
 		state->door_anim_col = nc;
@@ -599,6 +619,14 @@ static void update_movement(GameState *state, unsigned long now)
 		now - state->door_anim_start >= (unsigned long)DOOR_UNLOCK_MS) {
 		state->door_anim_active = 0;
 		state->door_anim_start = 0;
+	}
+
+	/* 无钥撞门抖动/红闪结束后清理状态 */
+	if (state->door_bump_active && state->door_bump_start != 0 &&
+		now >= state->door_bump_start &&
+		now - state->door_bump_start >= (unsigned long)DOOR_BUMP_MS) {
+		state->door_bump_active = 0;
+		state->door_bump_start = 0;
 	}
 
 	if (state->move_active && state->move_start != 0 &&
@@ -1109,6 +1137,8 @@ static void resume_play_from_pause(GameState *state)
 		state->push_start += paused;
 	if (state->door_anim_active && state->door_anim_start != 0)
 		state->door_anim_start += paused;
+	if (state->door_bump_active && state->door_bump_start != 0)
+		state->door_bump_start += paused;
 	if (state->magnet_fly_count > 0 && state->magnet_fly_start != 0)
 		state->magnet_fly_start += paused;
 	state->cam_tick = now;
