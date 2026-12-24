@@ -57,6 +57,10 @@ int main(void)
 	/* 默认无边框全屏启动，并立即同步窗口尺寸供视口画布按显示器分辨率创建 */
 	platform_start_fullscreen(GetWindowHandle());
 	PollInputEvents();
+	/* 资源初始化前先清黑并呈现一帧，避免全屏扩展后未绘制的 1280×720 白色窗口区域露出 */
+	BeginDrawing();
+	ClearBackground(BLACK);
+	EndDrawing();
 	audio_init();
 	render_init();
 
