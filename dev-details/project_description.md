@@ -176,22 +176,22 @@ maps/
 
 ```text
 # 编号|地图文件|关卡名|类型（normal/fog）|步数上限|目标步数
-1|levels/level01.dat|初涉迷途|normal|12|7
-2|levels/level02.dat|转角回廊|normal|16|8
-3|levels/level03.dat|磁石微光|normal|24|15
-4|levels/level04.dat|引铁入径|normal|24|14
-5|levels/level05.dat|空间裂隙|normal|32|21
-6|levels/level06.dat|双门之间|normal|55|39
-7|levels/level07.dat|隔墙之界|normal|58|38
-8|levels/level08.dat|越壁寻踪|normal|62|40
-9|levels/level09.dat|雾起微灯|fog|78|43
-10|levels/level10.dat|雾径寻光|fog|78|43
-11|levels/level11.dat|铁石破雾|fog|118|71
-12|levels/level12.dat|雾中裂隙|fog|90|51
-13|levels/level13.dat|灯影重重|fog|120|65
-14|levels/level14.dat|迷雾回廊|fog|125|73
-15|levels/level15.dat|界雾穿行|fog|160|105
-16|levels/level16.dat|终焉迷城|fog|185|118
+1|levels/level01.dat|初涉迷途|normal|10|6
+2|levels/level02.dat|转角回廊|normal|11|7
+3|levels/level03.dat|磁石微光|normal|18|14
+4|levels/level04.dat|引铁入径|normal|17|13
+5|levels/level05.dat|空间裂隙|normal|23|19
+6|levels/level06.dat|双门之间|normal|40|36
+7|levels/level07.dat|隔墙之界|normal|39|35
+8|levels/level08.dat|越壁寻踪|normal|41|37
+9|levels/level09.dat|雾起微灯|fog|44|40
+10|levels/level10.dat|雾径寻光|fog|44|40
+11|levels/level11.dat|铁石破雾|fog|70|66
+12|levels/level12.dat|雾中裂隙|fog|51|47
+13|levels/level13.dat|灯影重重|fog|64|60
+14|levels/level14.dat|迷雾回廊|fog|72|68
+15|levels/level15.dat|界雾穿行|fog|101|97
+16|levels/level16.dat|终焉迷城|fog|113|109
 ```
 
 ### 3.3 解锁与成绩
@@ -270,7 +270,7 @@ maps/
 - 清雾期间再次使用雾灯：消耗雾灯；若处于全清保持阶段，直接刷新为全清 8 秒后再收缩；若处于扩散或收缩阶段，从当前清雾半径按首次退散速度（约 2300 像素/秒）继续向外扩散至全屏，随后全清保持 8 秒再收缩，收缩途中打断不会瞬间全清。
 - 局内菜单暂停时冻结临时清雾计时与过渡，继续游戏后从暂停时刻接续；重新开始本关或进入下一关时清雾状态重置。
 - 当前 16 关中第 9-16 关使用 `fog` 类型，地图尺寸从 13×13 递增到 22×22，每关布置 2-4 盏雾灯，第 9 关起需通关上一关后依次解锁；第 7 关“隔墙之界”与第 15 关“界雾穿行”同时要求使用传送门越过墙体屏障到达终点。
-- 全部 16 关均在关卡清单中配置步数上限与目标步数；步数上限按关卡规模与最优路线留有容错余量，目标步数接近全金币收集路线的最优步数并允许少量余量，用于区分 3 星与 2 星。
+- 全部 16 关均在关卡清单中配置步数上限与目标步数；目标步数取全金币收集并抵达终点的最优步数（计入传送门，不计吸铁石辅助），步数上限在目标步数基础上仅保留 4 步容错余量，使 2 星与 3 星都要求较紧凑的路线规划。
 
 ## 4. 界面与美术
 
