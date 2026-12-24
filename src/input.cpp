@@ -194,7 +194,11 @@ void game_reset(GameState *state)
 	state->door_bump_start = 0;
 	state->door_bump_col = 0;
 	state->door_bump_row = 0;
-	state->phase = PHASE_PLAYING;
+	state->phase = PHASE_INTRO;
+	state->intro_start = platform_now_ms();
+	/* 清空触发进关的按键队列，避免下一帧被开场动画当作跳过输入 */
+	while (GetKeyPressed() != 0)
+		;
 
 	for (i = 0; i < BACKPACK_SLOTS; i++)
 		state->backpack[i] = ITEM_NONE;
@@ -232,6 +236,33 @@ void game_reset(GameState *state)
 
 	reset_pointer_state();
 	s_tab_locked = 0;
+}
+
+/* 结束进关开场动画，解锁游玩阶段并把镜头计时对齐当前时刻 */
+static void finish_level_intro(GameState *state)
+{
+	if (state->phase != PHASE_INTRO)
+		return;
+	state->phase = PHASE_PLAYING;
+	state->cam_tick = platform_now_ms();
+	state->play_menu_hover = 0;
+}
+
+/* 开场动画跳过检测：任意键或鼠标左右键点击均可跳过，全局音量快捷键仅调整音量不跳过 */
+static int intro_skip_pressed(int foreground)
+{
+	int skip = 0;
+	int key;
+
+	if (!foreground)
+		return 0;
+	while ((key = GetKeyPressed()) != 0) {
+		if (key != 'M' && key != KEY_MINUS && key != KEY_EQUAL)
+			skip = 1;
+	}
+	if (IsMouseButtonPressed(MOUSE_BUTTON_LEFT) || IsMouseButtonPressed(MOUSE_BUTTON_RIGHT))
+		skip = 1;
+	return skip;
 }
 
 static int default_select_choice(const GameState *state)
@@ -1846,6 +1877,15 @@ void input_handle(GameState *state)
 	update_visual_clock(state, now);
 	foreground = platform_is_foreground(GetWindowHandle());
 	handle_audio_shortcuts(foreground);
+
+	/* 进关开场动画：锁定全部游玩交互，仅允许跳过或等待动画自然结束 */
+	if (state->screen == SCREEN_GAME && state->phase == PHASE_INTRO) {
+		unsigned long elapsed = now >= state->intro_start ? now - state->intro_start : 0;
+
+		if (elapsed >= (unsigned long)INTRO_TOTAL_MS || intro_skip_pressed(foreground))
+			finish_level_intro(state);
+		return;
+	}
 
 	/* 推进清雾阶段与移动动画；局内菜单暂停期间冻结计时 */
 	if (state->screen == SCREEN_GAME && state->phase != PHASE_PAUSED) {

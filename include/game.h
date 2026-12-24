@@ -19,6 +19,11 @@
 #define CAM_FOLLOW_TAU_MS 90.0
 #define CAM_MAX_LAG       72.0
 
+/* 进关开场动画：全屏石门幕布覆盖保持时长与向两侧展开时长 */
+#define INTRO_COVER_MS 350
+#define INTRO_OPEN_MS  550
+#define INTRO_TOTAL_MS (INTRO_COVER_MS + INTRO_OPEN_MS)
+
 /* 吸铁石吸附金币：同时飞向主角的飞行金币数量上限 */
 #define MAGNET_FLY_MAX 64
 
@@ -197,6 +202,7 @@ static int map_pixel_h(const MapData *map)
 /* 游戏阶段 */
 typedef enum {
 	PHASE_PLAYING = 0,
+	PHASE_INTRO,
 	PHASE_PAUSED,
 	PHASE_CLEARED,
 	PHASE_FAILING,
@@ -302,6 +308,7 @@ typedef struct {
 	int steps;
 	int coins_collected;
 	GamePhase phase;
+	unsigned long intro_start;
 	int choice;
 	int run_stars;
 	int fail_reason;

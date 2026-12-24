@@ -6218,6 +6218,355 @@ static void draw_fatal(const GameState *state)
 	text_center(WIN_W / 2, top + 136, hint, st_tcolor);
 }
 
+/* ===== 进关开场动画：遗迹石门幕布全屏覆盖后向两侧展开 ===== */
+#define INTRO_SLAB_MID (WIN_W / 2)
+
+static Color intro_alpha(Color c, double a)
+{
+	if (a <= 0.0) {
+		c.a = 0;
+		return c;
+	}
+	if (a >= 1.0)
+		return c;
+	c.a = (unsigned char)((double)c.a * a + 0.5);
+	return c;
+}
+
+static Color intro_mix(Color a, Color b, double t)
+{
+	Color out;
+
+	if (t <= 0.0)
+		return a;
+	if (t >= 1.0)
+		return b;
+	out.r = (unsigned char)((double)a.r + ((double)b.r - (double)a.r) * t + 0.5);
+	out.g = (unsigned char)((double)a.g + ((double)b.g - (double)a.g) * t + 0.5);
+	out.b = (unsigned char)((double)a.b + ((double)b.b - (double)a.b) * t + 0.5);
+	out.a = 255;
+	return out;
+}
+
+/* 按左右两扇石门分别裁剪并按展开位移绘制设计坐标矩形 */
+static void intro_side_rect(int side, int slide, int x0, int y0, int x1, int y1, Color col)
+{
+	int min_x = side ? INTRO_SLAB_MID : 0;
+	int max_x = side ? WIN_W - 1 : INTRO_SLAB_MID - 1;
+
+	if (x0 < min_x)
+		x0 = min_x;
+	if (x1 > max_x)
+		x1 = max_x;
+	if (x0 > x1)
+		return;
+	if (side) {
+		x0 += slide;
+		x1 += slide;
+	} else {
+		x0 -= slide;
+		x1 -= slide;
+	}
+	if (x1 < 0 || x0 >= WIN_W)
+		return;
+	if (x0 < 0)
+		x0 = 0;
+	if (x1 >= WIN_W)
+		x1 = WIN_W - 1;
+	if (y0 < 0)
+		y0 = 0;
+	if (y1 >= WIN_H)
+		y1 = WIN_H - 1;
+	if (y0 > y1)
+		return;
+	gfx_box_fill(x0, y0, x1, y1, col);
+}
+
+static void intro_design_rect(int slide, int x0, int y0, int x1, int y1, Color col)
+{
+	intro_side_rect(0, slide, x0, y0, x1, y1, col);
+	intro_side_rect(1, slide, x0, y0, x1, y1, col);
+}
+
+/* 石门上的确定性苔藓簇 */
+static void intro_draw_moss(int slide, int x0, int y0, int w, int h, int count, unsigned int seed)
+{
+	int cols = w / TILE_PX;
+	int rows = h / TILE_PX;
+	int i;
+
+	if (cols <= 0 || rows <= 0)
+		return;
+	for (i = 0; i < count; i++) {
+		unsigned int hs = tile_hash(i, (int)seed, seed * 7 + 13);
+		int cx = (int)(hs % (unsigned int)cols);
+		int cy = (int)((hs >> 8) % (unsigned int)rows);
+		unsigned int hc = tile_hash(cx, cy, seed + 91);
+		Color col = (hc % 5 == 0) ? COL_MOSS_LIGHT :
+			((hc % 2 == 0) ? COL_MOSS_MID : COL_MOSS_DARK);
+		int px = x0 + cx * TILE_PX;
+		int py = y0 + cy * TILE_PX;
+
+		intro_design_rect(slide, px, py, px + TILE_PX - 1, py + TILE_PX - 1, col);
+	}
+}
+
+/* 门顶垂下的像素藤蔓：茎干按 4px 网格轻微弯曲并带交错叶片 */
+static void intro_draw_vine(int slide, int x, int length)
+{
+	int y;
+
+	for (y = 16; y <= length; y += TILE_PX) {
+		int sway = (int)(sin((double)y * 0.045 + (double)x * 0.7) * 8.0);
+		int vx = ((x + sway + 2) / TILE_PX) * TILE_PX;
+		Color col = (y + TILE_PX > length) ? COL_VINE_LIGHT : COL_VINE_BODY;
+
+		intro_design_rect(slide, vx, y, vx + TILE_PX - 1, y + TILE_PX - 1, col);
+		if ((y / TILE_PX) % 7 == 3) {
+			intro_design_rect(slide, vx - 4, y, vx - 1, y + 3, COL_VINE_MID);
+			intro_design_rect(slide, vx + 4, y + 8, vx + 7, y + 11, COL_MOSS_LIGHT);
+		}
+	}
+}
+
+/* 中央符文封印：覆盖阶段由暗渐亮并轻微脉动，展开时随两扇门分开 */
+static void intro_draw_seal(int slide, double elapsed, int cx, int cy)
+{
+	double cover_t = elapsed / (double)INTRO_COVER_MS;
+	double pulse, glow;
+	Color carve = COL_RGB(58, 76, 84);
+	Color rune_col, core_col;
+	int dx, dy;
+
+	if (cover_t < 0.0)
+		cover_t = 0.0;
+	if (cover_t > 1.0)
+		cover_t = 1.0;
+	pulse = 0.82 + 0.18 * sin(elapsed * 0.018);
+	glow = (0.30 + 0.70 * cover_t) * pulse;
+	if (glow > 1.0)
+		glow = 1.0;
+	rune_col = intro_mix(carve, COL_ACCENT, glow);
+	core_col = intro_mix(rune_col, COL_TITLE, glow * 0.55);
+
+	for (dy = -132; dy <= 128; dy += TILE_PX)
+		for (dx = -132; dx <= 128; dx += TILE_PX) {
+			double ox = (double)dx + 2.0;
+			double oy = (double)dy + 2.0;
+			double dist = sqrt(ox * ox + oy * oy);
+			double ang = atan2(oy, ox);
+			double d1 = fabs(ox) + fabs(oy);
+			int draw = 0;
+			int core = 0;
+
+			if (dist >= 120.0 && dist <= 129.0) {
+				draw = sin(ang * 12.0) > -0.55;
+			} else if (dist >= 94.0 && dist <= 100.0) {
+				draw = cos(ang * 8.0 + elapsed * 0.004) > -0.8;
+			} else if (dist >= 102.0 && dist <= 116.0) {
+				draw = fabs(sin(ang * 4.0)) > 0.985;
+			} else if (d1 >= 44.0 && d1 <= 56.0) {
+				draw = 1;
+			} else if (d1 <= 18.0) {
+				draw = 1;
+				core = 1;
+			}
+			if (draw)
+				intro_design_rect(slide, cx + dx, cy + dy,
+					cx + dx + TILE_PX - 1, cy + dy + TILE_PX - 1,
+					core ? core_col : rune_col);
+		}
+}
+
+static void intro_draw_door(int slide, double elapsed)
+{
+	Color frame_hi = COL_RGB(72, 86, 92);
+	Color edge_hi = COL_RGB(88, 104, 110);
+	int y, bx;
+
+	/* 底层石缝 */
+	intro_design_rect(slide, 0, 0, WIN_W - 1, WIN_H - 1, COL_WALL_EDGE);
+
+	/* 错缝石砖与少量风化凹坑、苔藓斑块 */
+	for (y = 0; y < WIN_H; y += 48) {
+		int stagger = ((y / 48) % 2) ? 48 : 0;
+
+		for (bx = -96 + stagger; bx < WIN_W; bx += 96) {
+			int x0 = bx + 4;
+			int y0 = y + 4;
+			int x1 = bx + 92;
+			int y1 = y + 44;
+			unsigned int h;
+			Color face;
+
+			if (x1 < 0 || x0 >= WIN_W)
+				continue;
+			h = tile_hash(bx / 4 + 37, y / 4, 913);
+			face = (h % 6 == 0) ? COL_WALL_FACE_LO :
+				((h % 9 == 0) ? COL_RGB(50, 62, 68) : COL_WALL_FACE);
+			intro_design_rect(slide, x0, y0, x1, y1, face);
+			intro_design_rect(slide, x0, y0, x1, y0 + 3, COL_WALL_FACE_HI);
+			intro_design_rect(slide, x0, y0, x0 + 3, y1, COL_RGB(78, 94, 98));
+			intro_design_rect(slide, x0, y1 - 3, x1, y1, COL_WALL_FACE_LO);
+			intro_design_rect(slide, x1 - 3, y0 + 4, x1, y1, COL_RGB(26, 34, 38));
+			if (h % 7 == 0) {
+				int px = x0 + 16 + (int)((h >> 4) % 48u);
+				int py = y0 + 12 + (int)((h >> 9) % 16u);
+
+				intro_design_rect(slide, px, py, px + 3, py + 3, COL_WALL_MORTAR);
+			}
+			if (h % 13 == 0) {
+				int px = x0 + 8 + (int)((h >> 7) % 40u);
+				int py = y1 - 16 + (int)((h >> 11) % 8u);
+
+				intro_design_rect(slide, px, py, px + 3, py + 3, COL_MOSS_DARK);
+			}
+		}
+	}
+
+	/* 顶部、底部与左右边框压边 */
+	intro_design_rect(slide, 0, 0, WIN_W - 1, 15, COL_WALL_EDGE);
+	intro_design_rect(slide, 0, 16, WIN_W - 1, 19, frame_hi);
+	intro_design_rect(slide, 0, 20, WIN_W - 1, 23, COL_WALL_FACE_LO);
+	intro_design_rect(slide, 0, WIN_H - 24, WIN_W - 1, WIN_H - 21, COL_WALL_FACE_LO);
+	intro_design_rect(slide, 0, WIN_H - 20, WIN_W - 1, WIN_H - 17, frame_hi);
+	intro_design_rect(slide, 0, WIN_H - 16, WIN_W - 1, WIN_H - 1, COL_WALL_EDGE);
+	intro_design_rect(slide, 0, 0, 11, WIN_H - 1, COL_WALL_EDGE);
+	intro_design_rect(slide, 12, 24, 15, WIN_H - 25, frame_hi);
+	intro_design_rect(slide, WIN_W - 16, 24, WIN_W - 13, WIN_H - 25, frame_hi);
+	intro_design_rect(slide, WIN_W - 12, 0, WIN_W - 1, WIN_H - 1, COL_WALL_EDGE);
+
+	/* 中央门缝两侧斜面高光 */
+	intro_design_rect(slide, 628, 24, 631, WIN_H - 25, COL_RGB(60, 74, 80));
+	intro_design_rect(slide, 632, 24, 635, WIN_H - 25, edge_hi);
+	intro_design_rect(slide, 636, 24, 639, WIN_H - 25, COL_WALL_EDGE);
+	intro_design_rect(slide, 640, 24, 643, WIN_H - 25, COL_WALL_EDGE);
+	intro_design_rect(slide, 644, 24, 647, WIN_H - 25, edge_hi);
+	intro_design_rect(slide, 648, 24, 651, WIN_H - 25, COL_RGB(60, 74, 80));
+
+	/* 门缝上下的符文刻度 */
+	for (y = 64; y < WIN_H - 48; y += 96) {
+		if (y > 150 && y < 470)
+			continue;
+		intro_design_rect(slide, 620, y, 623, y + 3, COL_ACCENT);
+		intro_design_rect(slide, 624, y + 4, 627, y + 7, COL_ACCENT);
+		intro_design_rect(slide, 652, y, 655, y + 3, COL_ACCENT);
+		intro_design_rect(slide, 656, y + 4, 659, y + 7, COL_ACCENT);
+	}
+
+	/* 边缘苔藓与垂藤 */
+	intro_draw_moss(slide, 16, 688, 220, 32, 90, 11);
+	intro_draw_moss(slide, 1052, 688, 212, 32, 88, 17);
+	intro_draw_moss(slide, 20, 24, 150, 44, 52, 23);
+	intro_draw_moss(slide, 1112, 24, 150, 44, 52, 29);
+	intro_draw_moss(slide, 572, 676, 136, 44, 60, 37);
+	intro_draw_moss(slide, 560, 24, 160, 36, 40, 41);
+	intro_draw_vine(slide, 52, 136);
+	intro_draw_vine(slide, 124, 92);
+	intro_draw_vine(slide, 1156, 96);
+	intro_draw_vine(slide, 1228, 144);
+
+	intro_draw_seal(slide, elapsed, INTRO_SLAB_MID, 296);
+}
+
+static void draw_intro_title(const GameState *state, double alpha)
+{
+	Color st_tcolor = { 255, 255, 255, 255 };
+	char buf[128];
+	const char *name = "";
+	int level_id = 0;
+	int tw, th, w, h, lx, ty;
+
+	if (state->current_level >= 0 && state->current_level < state->level_count) {
+		level_id = state->levels[state->current_level].id;
+		name = state->levels[state->current_level].name;
+	}
+	snprintf(buf, sizeof(buf), "第 %d 关 · %s", level_id, name);
+	ui_font(38, FW_BOLD);
+	tw = gfx_text_width(buf);
+	th = gfx_text_height(buf);
+	h = 80;
+	w = ((tw + 104 + 15) / 16) * 16;
+	lx = ((WIN_W - w) / 2 / 4) * 4;
+	ty = 468 + (h - th) / 2;
+
+	px_shape(lx + 6, 468 + 6, w, h, intro_alpha(COL_UI_SHADOW, alpha * 0.75));
+	px_shape(lx, 468, w, h, intro_alpha(COL_UI_BORDER, alpha));
+	px_shape(lx + 4, 472, w - 8, h - 8, intro_alpha(COL_UI_BG, alpha * 0.94));
+	gfx_box_fill(lx + 12, 468, lx + w - 13, 471, intro_alpha(COL_ACCENT, alpha));
+	st_tcolor = intro_alpha(COL_RGB(6, 8, 12), alpha);
+	gfx_text_out(WIN_W / 2 - tw / 2 + 3, ty + 3, buf, st_tcolor);
+	st_tcolor = intro_alpha(COL_TITLE, alpha);
+	gfx_text_out(WIN_W / 2 - tw / 2, ty, buf, st_tcolor);
+}
+
+static void draw_intro_skip_hint(double alpha)
+{
+	Color st_tcolor = { 255, 255, 255, 255 };
+	const char *hint = "按任意键跳过";
+	int tw, th, x, y;
+
+	ui_font(18, FW_BOLD);
+	tw = gfx_text_width(hint);
+	th = gfx_text_height(hint);
+	x = WIN_W / 2 - tw / 2;
+	y = 664;
+	gfx_box_fill(x - 12, y - 6, x + tw + 11, y + th + 5,
+		intro_alpha(COL_RGB(8, 12, 18), alpha * 0.68));
+	st_tcolor = intro_alpha(COL_RGB(8, 12, 18), alpha * 0.9);
+	gfx_text_out(x + 2, y + 2, hint, st_tcolor);
+	st_tcolor = intro_alpha(COL_TEXT, alpha);
+	gfx_text_out(x, y, hint, st_tcolor);
+}
+
+static void draw_level_intro(const GameState *state)
+{
+	unsigned long now = platform_now_ms();
+	double elapsed = (state->intro_start == 0 || now < state->intro_start)
+		? 0.0 : (double)(now - state->intro_start);
+	double title_a, hint_a;
+	int slide = 0;
+
+	if (elapsed > (double)INTRO_TOTAL_MS)
+		elapsed = (double)INTRO_TOTAL_MS;
+	if (elapsed > (double)INTRO_COVER_MS) {
+		double t = (elapsed - (double)INTRO_COVER_MS) / (double)INTRO_OPEN_MS;
+		double eased;
+
+		if (t < 0.0)
+			t = 0.0;
+		if (t > 1.0)
+			t = 1.0;
+		eased = t * t * (3.0 - 2.0 * t);
+		slide = (int)(eased * (double)(WIN_W / 2) + 0.5);
+		slide = (slide / TILE_PX) * TILE_PX;
+	}
+
+	intro_draw_door(slide, elapsed);
+
+	if (elapsed < (double)INTRO_COVER_MS)
+		title_a = elapsed / 90.0;
+	else
+		title_a = 1.0 - (elapsed - (double)INTRO_COVER_MS) / 160.0;
+	if (title_a < 0.0)
+		title_a = 0.0;
+	if (title_a > 1.0)
+		title_a = 1.0;
+	if (title_a > 0.01)
+		draw_intro_title(state, title_a);
+
+	if (elapsed < (double)INTRO_COVER_MS)
+		hint_a = elapsed / 120.0;
+	else
+		hint_a = 1.0 - (elapsed - (double)INTRO_COVER_MS) / 240.0;
+	if (hint_a < 0.0)
+		hint_a = 0.0;
+	if (hint_a > 1.0)
+		hint_a = 1.0;
+	if (hint_a > 0.01)
+		draw_intro_skip_hint(hint_a);
+}
+
 static void draw_gameplay_base(const GameState *state, int portal_active)
 {
 	/* 地图与迷雾分离：世界层在玩法 Camera2D 下按世界坐标绘制，迷雾保持在逻辑屏幕空间叠加 */
@@ -6381,6 +6730,8 @@ void render_frame(const GameState *state)
 			BeginMode2D(view_cam);
 			gfx_draw_scene_to_screen(gray_radius);
 			draw_gameplay_overlays(state, portal_active);
+			if (state->phase == PHASE_INTRO)
+				draw_level_intro(state);
 			draw_audio_toast();
 			EndMode2D();
 			EndTextureMode();
@@ -6390,6 +6741,8 @@ void render_frame(const GameState *state)
 			BeginMode2D(view_cam);
 			draw_gameplay_base(state, portal_active);
 			draw_gameplay_overlays(state, portal_active);
+			if (state->phase == PHASE_INTRO)
+				draw_level_intro(state);
 			draw_audio_toast();
 			EndMode2D();
 			EndTextureMode();
