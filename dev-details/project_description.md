@@ -203,36 +203,36 @@ maps/
 
 ```text
 # 编号|地图文件|关卡名|类型（normal/fog）|步数上限|目标步数
-1|levels/level01.dat|初涉迷途|normal|10|6
-2|levels/level02.dat|转角回廊|normal|20|16
-3|levels/level03.dat|岔路寻金|normal|22|18
-4|levels/level04.dat|磁石微光|normal|24|20
-5|levels/level05.dat|引铁入径|normal|28|24
-6|levels/level06.dat|空间裂隙|normal|29|25
-7|levels/level07.dat|裂隙穿行|normal|34|30
-8|levels/level08.dat|钥启长廊|normal|42|38
-9|levels/level09.dat|双锁回廊|normal|48|44
-10|levels/level10.dat|棘影小径|normal|51|47
-11|levels/level11.dat|棘林深处|normal|55|51
-12|levels/level12.dat|石墩破棘|normal|59|55
-13|levels/level13.dat|墩移开路|normal|66|62
-14|levels/level14.dat|钥门棘径|normal|72|68
-15|levels/level15.dat|石墩守门|normal|76|72
-16|levels/level16.dat|机关回廊|normal|90|86
-17|levels/level17.dat|雾起微灯|fog|62|54
-18|levels/level18.dat|雾径寻光|fog|68|60
-19|levels/level19.dat|铁石破雾|fog|74|66
-20|levels/level20.dat|雾中裂隙|fog|82|74
-21|levels/level21.dat|钥启雾门|fog|88|80
-22|levels/level22.dat|雾锁石门|fog|110|102
-23|levels/level23.dat|棘雾小径|fog|114|106
-24|levels/level24.dat|雾中石墩|fog|120|112
-25|levels/level25.dat|雾棘石阵|fog|124|116
-26|levels/level26.dat|雾锁双钥|fog|132|124
-27|levels/level27.dat|三重雾门|fog|140|132
-28|levels/level28.dat|雾海回廊|fog|155|147
-29|levels/level29.dat|机关迷城|fog|170|155
-30|levels/level30.dat|终焉雾城|fog|181|173
+1|levels/level01.dat|初涉迷途|normal|16|6
+2|levels/level02.dat|转角回廊|normal|26|16
+3|levels/level03.dat|岔路寻金|normal|28|18
+4|levels/level04.dat|磁石微光|normal|30|20
+5|levels/level05.dat|引铁入径|normal|34|24
+6|levels/level06.dat|空间裂隙|normal|35|25
+7|levels/level07.dat|裂隙穿行|normal|40|30
+8|levels/level08.dat|钥启长廊|normal|48|38
+9|levels/level09.dat|双锁回廊|normal|54|44
+10|levels/level10.dat|棘影小径|normal|57|47
+11|levels/level11.dat|棘林深处|normal|61|51
+12|levels/level12.dat|石墩破棘|normal|65|55
+13|levels/level13.dat|墩移开路|normal|72|62
+14|levels/level14.dat|钥门棘径|normal|78|68
+15|levels/level15.dat|石墩守门|normal|82|72
+16|levels/level16.dat|机关回廊|normal|96|86
+17|levels/level17.dat|雾起微灯|fog|74|54
+18|levels/level18.dat|雾径寻光|fog|80|60
+19|levels/level19.dat|铁石破雾|fog|86|66
+20|levels/level20.dat|雾中裂隙|fog|94|74
+21|levels/level21.dat|钥启雾门|fog|100|80
+22|levels/level22.dat|雾锁石门|fog|122|102
+23|levels/level23.dat|棘雾小径|fog|126|106
+24|levels/level24.dat|雾中石墩|fog|132|112
+25|levels/level25.dat|雾棘石阵|fog|136|116
+26|levels/level26.dat|雾锁双钥|fog|144|124
+27|levels/level27.dat|三重雾门|fog|152|132
+28|levels/level28.dat|雾海回廊|fog|167|147
+29|levels/level29.dat|机关迷城|fog|182|155
+30|levels/level30.dat|终焉雾城|fog|193|173
 ```
 
 ### 3.3 解锁与成绩
@@ -323,7 +323,7 @@ maps/
 - 清雾期间再次使用雾灯：消耗雾灯；若处于全清保持阶段，直接刷新为全清 8 秒后再收缩；若处于扩散或收缩阶段，从当前清雾半径按首次退散速度（约 2300 像素/秒）继续向外扩散至全屏，随后全清保持 8 秒再收缩，收缩途中打断不会瞬间全清。
 - 局内菜单暂停时冻结临时清雾计时与过渡，继续游戏后从暂停时刻接续；重新开始本关或进入下一关时清雾状态重置。
 - 当前 30 关中第 17~30 关使用 `fog` 类型，第 1~16 关为普通地图；所有关卡需通关上一关后依次解锁；第 7、16、20、30 关以整墙分隔为不连通区域，必须使用传送门装置跨墙才能抵达终点，其中第 16 关在跨墙后还需用石钥开启石门并推墩压毁荆棘，第 30 关在跨墙后组合双钥双门、石墩、荆棘、吸铁石与雾灯；第 8 关“钥启长廊”以符文石门封锁终点并引入石钥，第 9 关“双锁回廊”与第 22 关“雾锁石门”需依次取得两把石钥开启两扇石门，第 29 关“机关迷城”与第 30 关“终焉雾城”组合传送门、吸铁石、多钥门、石墩、荆棘与雾灯。
-- 全部 30 关均在关卡清单中配置步数上限与目标步数：普通关卡目标步数取全金币收集并抵达终点的最优步数（计入传送门与机关移动步数，不计吸铁石辅助），步数上限在目标步数基础上仅保留 4 步容错余量；迷雾关卡考虑迷雾探索与绕路拾取雾灯的消耗适当放宽，目标步数为“全金币 + 至少 1 盏雾灯 + 抵达终点”的最优步数再加 4 步，步数上限取“目标步数 + 8 步”与“全金币 + 全部雾灯 + 抵达终点最优步数 + 4 步”中的较大值，保证玩家有机会绕路捡灯并不至于过于严苛。
+- 全部 30 关均在关卡清单中配置步数上限与目标步数：普通关卡目标步数取全金币收集并抵达终点的最优步数（计入传送门与机关移动步数，不计吸铁石辅助），步数上限在目标步数基础上保留 10 步容错余量；迷雾关卡目标步数保持不变，仍为“全金币 + 至少 1 盏雾灯 + 抵达终点”的最优步数再加 4 步，步数上限在原有口径上整体加宽 12 步，即取“目标步数 + 20 步”与“全金币 + 全部雾灯 + 抵达终点最优步数 + 16 步”中的较大值，在保留三星目标挑战性的同时为探索、绕路与试错提供更宽裕的步数空间。
 
 ## 4. 界面与美术
 
