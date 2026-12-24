@@ -12,6 +12,7 @@ void platform_init_window_integration(void *hwnd);
 unsigned long platform_now_ms(void);
 int platform_is_foreground(void *hwnd);
 void platform_toggle_fullscreen(void *hwnd);
+void platform_start_fullscreen(void *hwnd);
 
 #ifdef __cplusplus
 }

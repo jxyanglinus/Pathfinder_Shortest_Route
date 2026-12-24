@@ -38,6 +38,13 @@ int platform_is_foreground(void *hwnd)
 	return GetForegroundWindow() == (HWND)hwnd;
 }
 
+/* 默认以无边框全屏启动：保存初始窗口位置，之后 F11 / Alt+Enter 可还原为窗口模式 */
+void platform_start_fullscreen(void *hwnd)
+{
+	if (!s_fullscreen_active)
+		platform_toggle_fullscreen(hwnd);
+}
+
 /* 无边框全屏切换：通过 Win32 窗口尺寸变化触发 raylib 的帧缓冲与视口更新 */
 void platform_toggle_fullscreen(void *hwnd)
 {

@@ -54,6 +54,9 @@ int main(void)
 	load_window_icon();
 
 	platform_init_window_integration(GetWindowHandle());
+	/* 默认无边框全屏启动，并立即同步窗口尺寸供视口画布按显示器分辨率创建 */
+	platform_start_fullscreen(GetWindowHandle());
+	PollInputEvents();
 	audio_init();
 	render_init();
 
