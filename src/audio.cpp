@@ -6,7 +6,7 @@
 #include "audio.h"
 #include "platform.h"
 
-/* 总线与声部增益：与 dev-details/audio-system-spec.md 保持一致 */
+/* 总线与声部增益：与 dev-details/archive/audio-system-spec.md 保持一致 */
 #define SFX_BUS_GAIN    0.85f
 #define MUSIC_BUS_GAIN  1.15f
 #define MUSIC_FADE_MS   500.0f

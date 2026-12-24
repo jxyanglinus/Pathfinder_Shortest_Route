@@ -97,9 +97,12 @@ typedef enum {
 - `void audio_shutdown(void);`
 - `void audio_update(float dt_seconds);`
 - `void audio_play(SoundId id);`：按事件节流规则播放一次；连续同类事件在节流窗口内忽略。
+- `void audio_play_coin_burst(int count);`：吸铁石连收金币时立即播放首枚，并按间隔补播后续最多 6 枚。
 - `void audio_set_duck(float factor, int hold_ms);`：背景音乐临时避让（factor 如 0.35），保持后平滑恢复；重复调用覆盖当前目标。
-- `void audio_toggle_mute(void);`、`void audio_volume_step(int delta);`、`void audio_volume_set(int index);`：音量步进用于快捷键，直接设档用于局内菜单音量条点击。
-- 只读查询：是否静音、音量档位/百分比、提示条文本与剩余时间、`audio_available`。
+- `void audio_set_menu_open(int open);`：局内菜单打开时音乐降至 50%，关闭后恢复。
+- `void audio_toggle_mute(void);`：切换全局静音；不改变当前音量档位。
+- `int audio_volume_step(int delta);`、`int audio_volume_set(int index);`：音量步进用于快捷键，直接设档用于局内菜单音量条点击，均返回是否实际改变档位。
+- 只读查询：`audio_is_ready`、`audio_is_muted`、`audio_volume_index`、`audio_volume_percent`、`audio_toast_active` 与 `audio_toast_text`。
 - 所有音量、静音与提示状态集中在音频模块；渲染只负责把提示条画到统一界面层。
 
 ## 4. 音效与音乐资产规范
@@ -192,7 +195,7 @@ resources/audio/
 | 局内菜单开关 | 打开或关闭局内菜单时 |
 | 菜单内音量调整 | 局内菜单音量行档位实际变化时播放 `SOUND_UI_MOVE`（即时试听反馈）；档位未变化（已达最低/最高档或点击当前档位）时播放 `SOUND_UI_DENY` |
 | 菜单内静音切换 | 局内菜单静音行切换静音状态时播放 `SOUND_UI_CONFIRM` |
-| 错误终态 | 进入 `PHASE_FATAL` 展示清单/地图错误页时 |
+| 错误终态 | 进入关卡时地图加载失败、切入 `PHASE_FATAL` 展示地图错误页时播放 `SOUND_ERROR`；启动时关卡清单缺失或格式错误直接展示错误页，不播放音效 |
 | 音量提示 | 见第 6 节，不属于声音事件，由音频模块驱动并绘制提示条 |
 
 ### 5.2 探索与收集
