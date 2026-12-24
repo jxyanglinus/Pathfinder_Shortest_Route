@@ -30,8 +30,11 @@ int level_select_scrollbar_grab(const GameState *state, int my);
 /* 按滚动条滑块纵向位置换算应滚动到的行 */
 int level_select_scrollbar_row(const GameState *state, int my, int grab);
 
-/* 局内菜单按钮命中检测，返回 PAUSE_*，未命中返回 -1 */
+/* 局内菜单行命中检测，返回 PAUSE_*，未命中返回 -1 */
 int pause_hit_button(int mx, int my);
+
+/* 局内菜单音量条命中检测，返回 0~4 档位，未命中返回 -1 */
+int pause_volume_hit_segment(int mx, int my);
 
 /* 左上角菜单图标命中检测，命中返回 1，否则返回 0 */
 int play_menu_hit(int mx, int my);

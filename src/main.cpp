@@ -7,6 +7,7 @@
 #include "render.h"
 #include "input.h"
 #include "platform.h"
+#include "audio.h"
 
 static void handle_window_shortcuts(void)
 {
@@ -53,6 +54,7 @@ int main(void)
 	load_window_icon();
 
 	platform_init_window_integration(GetWindowHandle());
+	audio_init();
 	render_init();
 
 	memset(&state, 0, sizeof(state));
@@ -73,8 +75,11 @@ int main(void)
 	while (!WindowShouldClose() && !state.quit) {
 		handle_window_shortcuts();
 		input_handle(&state);
+		audio_set_menu_open(state.screen == SCREEN_GAME && state.phase == PHASE_PAUSED);
+		audio_update(GetFrameTime());
 		render_frame(&state);
 	}
+	audio_shutdown();
 	render_shutdown();
 	CloseWindow();
 	return 0;

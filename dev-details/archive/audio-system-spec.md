@@ -1,7 +1,6 @@
 # 音效系统规格
 
-> 状态：设计定稿，待实施。
-> 本文定义「探路者：最短路径」音效系统的音频体验、模块边界、资源规范、事件表、控制与验收标准；实施完成后再同步 `project_description.md`、`README.md` 与 `AGENTS.md`，并按归档惯例移入 `dev-details/archive/`。
+> 状态：已实现并归档（阶段 1~7 全部落地：32 个预生成 WAV 音效 + 20 秒氛围循环音乐、`audio` 模块、`SyncAudio`、全事件接入、局内菜单音量/静音行与顶部提示条、`settings.txt` 持久化；现行规格已同步至 `project_description.md` 与 `README.md`）。
 
 ## 1. 目的与范围
 
@@ -322,7 +321,7 @@ muted=0
 
 ### 10.1 功能与资源
 
-- 30 个音效与 1 条循环音乐全部存在，均为单声道 44100 Hz 16-bit PCM WAV；SFX 峰值不超过 -3 dBFS，BGM 峰值不超过 -12 dBFS，首尾无爆音，BGM 循环点无可闻突变。
+- 32 个音效与 1 条循环音乐全部存在，均为单声道 44100 Hz 16-bit PCM WAV；SFX 峰值不超过 -3 dBFS，BGM 峰值不超过 -12 dBFS，首尾无爆音，BGM 循环点无可闻突变。
 - `tools/audio_gen.py` 仅用标准库可在干净环境复现同样资源；构建与运行不依赖 Python。
 - `cmake --build build` 通过，`build/audio/` 已存在完整 `sfx/` 与 `bgm/`，`build/maps/`、`build/fonts/` 不受影响。
 - 现有 30 关、机关、道具、迷雾、存档与步数规则回归不变；`save.txt` 格式保持四列不变。

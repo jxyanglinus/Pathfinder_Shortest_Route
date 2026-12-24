@@ -9,6 +9,7 @@
 #include "sprite.h"
 #include "platform.h"
 #include "font_charset.h"
+#include "audio.h"
 
 /* 颜色统一使用 raylib Color，像素配色以 RGB 宏直接声明 */
 #define COL_RGB(r, g, b) ((Color){ (unsigned char)(r), (unsigned char)(g), (unsigned char)(b), 255 })
@@ -5672,7 +5673,7 @@ static void draw_level_select(const GameState *state)
 		state->select_choice == state->level_count, 1);
 }
 
-/* 局内菜单布局与命中检测 */
+/* 局内菜单布局与命中检测：七行竖排，音量行与静音行为设置项 */
 typedef struct {
 	int left;
 	int top;
@@ -5684,8 +5685,14 @@ typedef struct {
 	int btn_h;
 } PauseLayout;
 
+#define PAUSE_VOL_SEG_W   24
+#define PAUSE_VOL_SEG_H   16
+#define PAUSE_VOL_SEG_GAP 6
+
 static const char *const PAUSE_LABELS[PAUSE_COUNT] = {
 	"继续游戏",
+	"音量",
+	"静音",
 	"重新开始本关",
 	"返回关卡选择",
 	"返回主菜单",
@@ -5698,7 +5705,7 @@ static void pause_layout(PauseLayout *pl)
 	int gap = 12;
 
 	pl->w = 440;
-	pl->h = 468;
+	pl->h = 584;
 	pl->left = WIN_W / 2 - pl->w / 2;
 	pl->top = WIN_H / 2 - pl->h / 2;
 	pl->btn_w = 340;
@@ -5706,6 +5713,13 @@ static void pause_layout(PauseLayout *pl)
 	pl->btn_x = WIN_W / 2 - pl->btn_w / 2;
 	for (i = 0; i < PAUSE_COUNT; i++)
 		pl->btn_y[i] = pl->top + 104 + i * (pl->btn_h + gap);
+}
+
+/* 音量行内 5 段音量条的绘制区域，绘制与鼠标命中检测共用 */
+static void pause_volume_bar_rect(const PauseLayout *pl, int *bx, int *by)
+{
+	*bx = pl->btn_x + 112;
+	*by = pl->btn_y[PAUSE_VOLUME] + (pl->btn_h - PAUSE_VOL_SEG_H) / 2;
 }
 
 int pause_hit_button(int mx, int my)
@@ -5721,6 +5735,142 @@ int pause_hit_button(int mx, int my)
 	}
 
 	return -1;
+}
+
+int pause_volume_hit_segment(int mx, int my)
+{
+	PauseLayout pl;
+	int bx, by;
+	int i;
+
+	pause_layout(&pl);
+	pause_volume_bar_rect(&pl, &bx, &by);
+	for (i = 0; i < AUDIO_VOLUME_LEVELS; i++) {
+		int sx = bx + i * (PAUSE_VOL_SEG_W + PAUSE_VOL_SEG_GAP);
+
+		if (mx >= sx && mx < sx + PAUSE_VOL_SEG_W &&
+			my >= by - 4 && my < by + PAUSE_VOL_SEG_H + 4)
+			return i;
+	}
+	return -1;
+}
+
+/* 局内菜单设置行底框：与 draw_button 保持一致的像素风状态配色 */
+static void draw_pause_setting_frame(int x, int y, int w, int h, int selected,
+	Color *fg, Color *bar)
+{
+	Color st_fill = { 0, 0, 0, 255 };
+	Color bg, border, hi;
+
+	if (selected) {
+		bg = COL_UI_SEL_BG;
+		border = COL_ACCENT;
+		hi = COL_UI_SEL_HI;
+		*bar = COL_RGB(150, 232, 255);
+		*fg = COL_RGB(244, 252, 255);
+	} else {
+		bg = COL_RGB(38, 44, 58);
+		border = COL_RGB(70, 84, 108);
+		hi = COL_UI_HI;
+		*bar = COL_RGB(92, 108, 134);
+		*fg = COL_RGB(186, 194, 210);
+	}
+
+	px_shape(x + 6, y + 6, w, h, COL_UI_SHADOW);
+	px_shape(x, y, w, h, border);
+	px_shape(x + 4, y + 4, w - 8, h - 8, bg);
+
+	st_fill = hi;
+	gfx_box_fill(x + 8, y + 4, x + w - 9, y + 7, st_fill);
+	gfx_box_fill(x + 4, y + 8, x + 7, y + h - 9, st_fill);
+
+	st_fill = selected ? COL_RGB(150, 232, 255) : COL_RGB(92, 108, 134);
+	gfx_box_fill(x + 12, y, x + w - 13, y + 3, st_fill);
+	gfx_box_fill(x + 8, y + 4, x + 11, y + 7, st_fill);
+	gfx_box_fill(x + w - 12, y + 4, x + w - 9, y + 7, st_fill);
+}
+
+static void draw_pause_volume_row(const PauseLayout *pl, int selected)
+{
+	Color st_tcolor = { 255, 255, 255, 255 };
+	Color fg, bar;
+	char pct[16];
+	int x = pl->btn_x;
+	int y = pl->btn_y[PAUSE_VOLUME];
+	int w = pl->btn_w;
+	int h = pl->btn_h;
+	int bx, by;
+	int i;
+	int idx = audio_volume_index();
+	int label_h, pct_w, pct_h, ty;
+
+	draw_pause_setting_frame(x, y, w, h, selected, &fg, &bar);
+
+	ui_font(24, FW_BOLD);
+	label_h = gfx_text_height("音量");
+	ty = y + (h - label_h) / 2;
+	st_tcolor = COL_RGB(8, 12, 18);
+	gfx_text_out(x + 30, ty + 2, "音量", st_tcolor);
+	st_tcolor = fg;
+	gfx_text_out(x + 28, ty, "音量", st_tcolor);
+
+	pause_volume_bar_rect(pl, &bx, &by);
+	for (i = 0; i < AUDIO_VOLUME_LEVELS; i++) {
+		int sx = bx + i * (PAUSE_VOL_SEG_W + PAUSE_VOL_SEG_GAP);
+		int filled = (i <= idx);
+		Color seg_border = filled
+			? (selected ? COL_RGB(190, 240, 255) : COL_ACCENT)
+			: COL_RGB(70, 84, 108);
+		Color seg_fill = filled
+			? (selected ? COL_RGB(150, 232, 255) : bar)
+			: COL_RGB(22, 27, 36);
+
+		gfx_box_fill(sx, by, sx + PAUSE_VOL_SEG_W - 1,
+			by + PAUSE_VOL_SEG_H - 1, seg_border);
+		gfx_box_fill(sx + 2, by + 2, sx + PAUSE_VOL_SEG_W - 3,
+			by + PAUSE_VOL_SEG_H - 3, seg_fill);
+	}
+
+	snprintf(pct, sizeof(pct), "%d%%", audio_volume_percent());
+	ui_font(20, FW_BOLD);
+	pct_w = gfx_text_width(pct);
+	pct_h = gfx_text_height(pct);
+	ty = y + (h - pct_h) / 2;
+	st_tcolor = COL_RGB(8, 12, 18);
+	gfx_text_out(x + w - 20 - pct_w + 2, ty + 2, pct, st_tcolor);
+	st_tcolor = fg;
+	gfx_text_out(x + w - 20 - pct_w, ty, pct, st_tcolor);
+}
+
+static void draw_pause_mute_row(const PauseLayout *pl, int selected)
+{
+	Color st_tcolor = { 255, 255, 255, 255 };
+	Color fg, bar;
+	const char *state_text = audio_is_muted() ? "开启" : "关闭";
+	int x = pl->btn_x;
+	int y = pl->btn_y[PAUSE_MUTE];
+	int w = pl->btn_w;
+	int h = pl->btn_h;
+	int label_h, state_w, state_h, ty;
+
+	draw_pause_setting_frame(x, y, w, h, selected, &fg, &bar);
+
+	ui_font(24, FW_BOLD);
+	label_h = gfx_text_height("静音");
+	ty = y + (h - label_h) / 2;
+	st_tcolor = COL_RGB(8, 12, 18);
+	gfx_text_out(x + 30, ty + 2, "静音", st_tcolor);
+	st_tcolor = fg;
+	gfx_text_out(x + 28, ty, "静音", st_tcolor);
+
+	ui_font(22, FW_BOLD);
+	state_w = gfx_text_width(state_text);
+	state_h = gfx_text_height(state_text);
+	ty = y + (h - state_h) / 2;
+	st_tcolor = COL_RGB(8, 12, 18);
+	gfx_text_out(x + w - 24 - state_w + 2, ty + 2, state_text, st_tcolor);
+	st_tcolor = audio_is_muted() ? COL_WARN : (selected ? COL_RGB(190, 240, 255) : COL_TEXT_DIM);
+	gfx_text_out(x + w - 24 - state_w, ty, state_text, st_tcolor);
 }
 
 static void draw_pause_menu(const GameState *state)
@@ -5742,9 +5892,15 @@ static void draw_pause_menu(const GameState *state)
 	st_tcolor = COL_TITLE;
 	text_center(WIN_W / 2, pl.top + 36, "游戏菜单", st_tcolor);
 
-	for (i = 0; i < PAUSE_COUNT; i++)
-		draw_button(pl.btn_x, pl.btn_y[i], pl.btn_w, pl.btn_h,
-			PAUSE_LABELS[i], state->pause_choice == i, 1);
+	for (i = 0; i < PAUSE_COUNT; i++) {
+		if (i == PAUSE_VOLUME)
+			draw_pause_volume_row(&pl, state->pause_choice == i);
+		else if (i == PAUSE_MUTE)
+			draw_pause_mute_row(&pl, state->pause_choice == i);
+		else
+			draw_button(pl.btn_x, pl.btn_y[i], pl.btn_w, pl.btn_h,
+				PAUSE_LABELS[i], state->pause_choice == i, 1);
+	}
 }
 
 /* 结算框与按钮的布局，绘制与鼠标命中检测共用，保证坐标一致 */
@@ -6097,6 +6253,28 @@ static void draw_gameplay_overlays(const GameState *state, int portal_active)
 		draw_pause_menu(state);
 }
 
+/* 全局音量/静音提示条：屏幕顶部居中，持续由音频模块按真实时间控制 */
+static void draw_audio_toast(void)
+{
+	Color st_tcolor = { 255, 255, 255, 255 };
+	const char *text;
+	int tw, th, bx, by;
+
+	if (!audio_toast_active())
+		return;
+	text = audio_toast_text();
+	ui_font(20, FW_BOLD);
+	tw = gfx_text_width(text);
+	th = gfx_text_height(text);
+	bx = WIN_W / 2 - tw / 2 - 14;
+	by = 16;
+	draw_round_box(bx, by, bx + tw + 28, by + th + 12, 10, COL_UI_BG, COL_ACCENT);
+	st_tcolor = COL_RGB(8, 12, 18);
+	gfx_text_out(bx + 16, by + 8, text, st_tcolor);
+	st_tcolor = COL_TITLE;
+	gfx_text_out(bx + 14, by + 6, text, st_tcolor);
+}
+
 void render_init(void)
 {
 	gfx_ensure_frame_rt();
@@ -6118,6 +6296,7 @@ void render_frame(const GameState *state)
 		ClearBackground(BLACK);
 		BeginMode2D(view_cam);
 		draw_splash(state);
+		draw_audio_toast();
 		EndMode2D();
 		EndTextureMode();
 	} else if (state->screen == SCREEN_LEVEL_SELECT) {
@@ -6125,6 +6304,7 @@ void render_frame(const GameState *state)
 		ClearBackground(BLACK);
 		BeginMode2D(view_cam);
 		draw_level_select(state);
+		draw_audio_toast();
 		EndMode2D();
 		EndTextureMode();
 	} else if (state->phase == PHASE_FATAL) {
@@ -6132,6 +6312,7 @@ void render_frame(const GameState *state)
 		ClearBackground(BLACK);
 		BeginMode2D(view_cam);
 		draw_fatal(state);
+		draw_audio_toast();
 		EndMode2D();
 		EndTextureMode();
 	} else {
@@ -6166,6 +6347,7 @@ void render_frame(const GameState *state)
 			BeginMode2D(view_cam);
 			gfx_draw_scene_to_screen(gray_radius);
 			draw_gameplay_overlays(state, portal_active);
+			draw_audio_toast();
 			EndMode2D();
 			EndTextureMode();
 		} else {
@@ -6174,6 +6356,7 @@ void render_frame(const GameState *state)
 			BeginMode2D(view_cam);
 			draw_gameplay_base(state, portal_active);
 			draw_gameplay_overlays(state, portal_active);
+			draw_audio_toast();
 			EndMode2D();
 			EndTextureMode();
 		}

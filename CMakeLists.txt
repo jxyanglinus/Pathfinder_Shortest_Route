@@ -18,6 +18,7 @@ set(PROJECT_SRC
 	src/input.cpp
 	src/platform.cpp
 	src/timebase.cpp
+	src/audio.cpp
 	resources/app.rc
 )
 
@@ -74,3 +75,12 @@ add_custom_target(SyncFonts ALL
 	COMMENT "同步字体资源到构建输出目录"
 )
 add_dependencies(SyncFonts Pathfinder)
+
+# 每次构建都把音频资源同步到可执行文件旁边的 audio 目录
+add_custom_target(SyncAudio ALL
+	COMMAND ${CMAKE_COMMAND} -E copy_directory
+		${CMAKE_CURRENT_SOURCE_DIR}/resources/audio
+		$<TARGET_FILE_DIR:Pathfinder>/audio
+	COMMENT "同步音频资源到构建输出目录"
+)
+add_dependencies(SyncAudio Pathfinder)

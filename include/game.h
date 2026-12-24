@@ -223,13 +223,15 @@ typedef enum {
 #define FAIL_CHOICE_EXIT         2
 #define FAIL_CHOICE_COUNT        3
 
-/* 局内菜单选项 */
+/* 局内菜单选项：新增“音量”与“静音”两行设置项 */
 #define PAUSE_RESUME       0
-#define PAUSE_RESTART      1
-#define PAUSE_LEVEL_SELECT 2
-#define PAUSE_SPLASH       3
-#define PAUSE_EXIT         4
-#define PAUSE_COUNT        5
+#define PAUSE_VOLUME       1
+#define PAUSE_MUTE         2
+#define PAUSE_RESTART      3
+#define PAUSE_LEVEL_SELECT 4
+#define PAUSE_SPLASH       5
+#define PAUSE_EXIT         6
+#define PAUSE_COUNT        7
 
 /* 开屏界面按钮 */
 #define SPLASH_START 0

@@ -6,6 +6,7 @@
 #include "input.h"
 #include "render.h"
 #include "platform.h"
+#include "audio.h"
 
 /* 鼠标交互事件：由 raylib 每帧输入轮询转换为 UI 可消费的离散事件 */
 typedef enum {
@@ -45,12 +46,37 @@ static int s_target_pressed_row = -1;
 /* 传送门选点期间锁住 Tab，避免选点结束后因 Tab 仍按住而立刻重新打开背包 */
 static int s_tab_locked = 0;
 
+/* 普通移动交替播放两种脚步；菜单音量条左键按下时命中的档位 */
+static int s_step_toggle = 0;
+static int s_pause_volume_pressed = -1;
+
 static int poll_key_edge(int key, int foreground)
 {
 	int alt_down = (key == KEY_ENTER) &&
 		(IsKeyDown(KEY_LEFT_ALT) || IsKeyDown(KEY_RIGHT_ALT));
 
 	return foreground && !alt_down && IsKeyPressed(key);
+}
+
+/* 全局音量/静音快捷键：所有界面与失败动画/结算期间均可使用 */
+static void handle_audio_shortcuts(int foreground)
+{
+	if (poll_key_edge('M', foreground)) {
+		audio_toggle_mute();
+		audio_play(SOUND_UI_CONFIRM);
+	}
+	if (poll_key_edge(KEY_MINUS, foreground)) {
+		if (audio_volume_step(-1))
+			audio_play(SOUND_UI_MOVE);
+		else
+			audio_play(SOUND_UI_DENY);
+	}
+	if (poll_key_edge(KEY_EQUAL, foreground)) {
+		if (audio_volume_step(1))
+			audio_play(SOUND_UI_MOVE);
+		else
+			audio_play(SOUND_UI_DENY);
+	}
 }
 
 static void get_mouse_pos(int *mx, int *my)
@@ -68,6 +94,7 @@ static void reset_pointer_state(void)
 	s_discard_pressed = -1;
 	s_target_pressed_col = -1;
 	s_target_pressed_row = -1;
+	s_pause_volume_pressed = -1;
 }
 
 static void start_gray_open(GameState *state, double from)
@@ -75,6 +102,7 @@ static void start_gray_open(GameState *state, double from)
 	state->gray_trans = GRAY_TRANS_OPENING;
 	state->gray_trans_from = from;
 	state->gray_trans_start = platform_now_ms();
+	audio_play(SOUND_TRANSITION);
 }
 
 static void start_gray_close(GameState *state, double from)
@@ -82,6 +110,7 @@ static void start_gray_close(GameState *state, double from)
 	state->gray_trans = GRAY_TRANS_CLOSING;
 	state->gray_trans_from = from;
 	state->gray_trans_start = platform_now_ms();
+	audio_play(SOUND_TRANSITION);
 }
 
 static void start_ring_open(GameState *state, double from)
@@ -335,11 +364,13 @@ static void enter_level(GameState *state, int index)
 	if (state->map_status != MAP_OK) {
 		state->fatal_from_select = 1;
 		state->phase = PHASE_FATAL;
+		audio_play(SOUND_ERROR);
 		return;
 	}
 
 	state->fatal_from_select = 0;
 	game_reset(state);
+	audio_play(SOUND_LEVEL_START);
 }
 
 /* 到达终点：更新解锁与最佳成绩并立即写回存档 */
@@ -385,6 +416,8 @@ static void on_level_cleared(GameState *state)
 
 	next_exists = state->current_level + 1 < state->level_count;
 	state->choice = next_exists ? CHOICE_NEXT : CHOICE_RESTART;
+	audio_play(SOUND_CLEAR);
+	audio_set_duck(0.35f, 1200);
 }
 
 /* 失败（步数超限或踩中荆棘）：锁定交互并播放藤蔓吞噬动画，结束后进入失败结算 */
@@ -427,6 +460,11 @@ static void start_level_failed(GameState *state, int reason)
 	state->cam_tick = now;
 	reset_pointer_state();
 	s_tab_locked = 0;
+	if (reason == FAIL_REASON_THORN)
+		audio_play(SOUND_FAIL_THORN);
+	else
+		audio_play(SOUND_FAIL_STEP_LIMIT);
+	audio_set_duck(0.35f, 1200);
 }
 
 static void finish_fail_anim(GameState *state)
@@ -478,12 +516,16 @@ static void finish_arrival_effects(GameState *state)
 	if (tile == TILE_KEY) {
 		state->map.tiles[r][c] = TILE_EMPTY;
 		state->keys_held++;
+		audio_play(SOUND_KEY_PICKUP);
 	}
 	if (tile == TILE_THORN) {
 		start_level_failed(state, FAIL_REASON_THORN);
 		return;
 	}
-	collect_coin_at(state, c, r);
+	if (tile == TILE_COIN) {
+		audio_play(SOUND_COIN);
+		collect_coin_at(state, c, r);
+	}
 }
 
 /* 普通移动：逻辑位置立即更新，渲染位置在 MOVE_ANIM_MS 内滑动到目标格；
@@ -499,12 +541,16 @@ static void try_move(GameState *state, int dc, int dr)
 
 	if (state->phase != PHASE_PLAYING)
 		return;
-	if (nc < 0 || nc >= state->map.cols || nr < 0 || nr >= state->map.rows)
+	if (nc < 0 || nc >= state->map.cols || nr < 0 || nr >= state->map.rows) {
+		audio_play(SOUND_WALL_BUMP);
 		return;
+	}
 
 	target = state->map.tiles[nr][nc];
-	if (target == TILE_WALL)
+	if (target == TILE_WALL) {
+		audio_play(SOUND_WALL_BUMP);
 		return;
+	}
 
 	now = platform_now_ms();
 	player_render_center(state, now, &from_x, &from_y);
@@ -527,11 +573,15 @@ static void try_move(GameState *state, int dc, int dr)
 		int br = nr + dr;
 		char dest;
 
-		if (bc < 0 || bc >= state->map.cols || br < 0 || br >= state->map.rows)
+		if (bc < 0 || bc >= state->map.cols || br < 0 || br >= state->map.rows) {
+			audio_play(SOUND_WALL_BUMP);
 			return;
+		}
 		dest = state->map.tiles[br][bc];
-		if (dest != TILE_EMPTY && dest != TILE_THORN)
+		if (dest != TILE_EMPTY && dest != TILE_THORN) {
+			audio_play(SOUND_WALL_BUMP);
 			return;
+		}
 		push_boulder = 1;
 	} else if (target == TILE_DOOR) {
 		if (state->keys_held <= 0) {
@@ -543,6 +593,7 @@ static void try_move(GameState *state, int dc, int dr)
 			state->door_bump_start = bump_now;
 			state->door_bump_col = nc;
 			state->door_bump_row = nr;
+			audio_play(SOUND_DOOR_BUMP);
 			return;
 		}
 	}
@@ -572,6 +623,7 @@ static void try_move(GameState *state, int dc, int dr)
 		state->push_to_col = bc;
 		state->push_to_row = br;
 		state->push_destroyed = crushed;
+		audio_play(crushed ? SOUND_BOULDER_BREAK : SOUND_BOULDER_PUSH);
 	} else if (target == TILE_DOOR) {
 		/* 持石钥走入符文石门：消耗 1 把石钥并开启该格，播放开门动画 */
 		state->keys_held--;
@@ -583,8 +635,13 @@ static void try_move(GameState *state, int dc, int dr)
 		state->door_anim_start = now;
 		state->door_anim_col = nc;
 		state->door_anim_row = nr;
+		audio_play(SOUND_DOOR_UNLOCK);
 	}
 
+	if (!push_boulder && target != TILE_DOOR) {
+		audio_play(s_step_toggle ? SOUND_STEP_2 : SOUND_STEP_1);
+		s_step_toggle = !s_step_toggle;
+	}
 	state->player_col = nc;
 	state->player_row = nr;
 	state->steps++;
@@ -723,10 +780,12 @@ static void update_portal_anim(GameState *state, unsigned long now)
 		state->portal_anim_start += (unsigned long)dur;
 		if (state->portal_anim == PORTAL_ANIM_OPENING) {
 			state->portal_anim = PORTAL_ANIM_SINKING;
+			audio_play(SOUND_PORTAL_ENTER);
 		} else if (state->portal_anim == PORTAL_ANIM_SINKING) {
 			state->portal_anim = PORTAL_ANIM_RISING;
 			state->player_col = state->portal_dst_col;
 			state->player_row = state->portal_dst_row;
+			audio_play(SOUND_PORTAL_ARRIVE);
 		} else if (state->portal_anim == PORTAL_ANIM_RISING) {
 			state->portal_anim = PORTAL_ANIM_CLOSING;
 		} else {
@@ -777,12 +836,14 @@ static void try_pickup(GameState *state)
 	slot = find_empty_slot(state);
 	if (slot < 0) {
 		state->notice_until = platform_now_ms() + 1500;
+		audio_play(SOUND_UI_DENY);
 		return;
 	}
 
 	state->backpack[slot] = item;
 	state->map.tiles[state->player_row][state->player_col] = TILE_EMPTY;
 	state->notice_until = 0;
+	audio_play(SOUND_ITEM_PICKUP);
 }
 
 static void use_magnet(GameState *state)
@@ -822,10 +883,13 @@ static void use_magnet(GameState *state)
 			collect_coin_at(state, c, r);
 		}
 
-	if (state->magnet_fly_count > 0)
+	if (state->magnet_fly_count > 0) {
 		state->magnet_fly_start = now;
-	else
+		audio_play(SOUND_MAGNET_PULL);
+		audio_play_coin_burst(state->magnet_fly_count);
+	} else {
 		state->magnet_fly_start = 0;
+	}
 	state->magnet_uses++;
 }
 
@@ -833,12 +897,15 @@ static void use_slot_item(GameState *state, int slot)
 {
 	int item = state->backpack[slot];
 
-	if (item == ITEM_NONE)
+	if (item == ITEM_NONE) {
+		audio_play(SOUND_UI_DENY);
 		return;
+	}
 
 	if (item == ITEM_MAGNET) {
 		double ring_from = ring_anim_progress(state);
 
+		audio_play(SOUND_MAGNET_USE);
 		use_magnet(state);
 		state->backpack[slot] = ITEM_NONE;
 		/* 立即恢复正常彩色并播放圆环收回动画，完整展示金币被吸附的过程 */
@@ -870,6 +937,7 @@ static void use_slot_item(GameState *state, int slot)
 		double cur_radius;
 		double ring_from = ring_anim_progress(state);
 
+		audio_play(SOUND_LAMP_USE);
 		state->backpack[slot] = ITEM_NONE;
 		/* 立即恢复正常彩色并播放圆环收回动画，完整展示迷雾退散 */
 		state->backpack_open = 0;
@@ -918,14 +986,19 @@ static void discard_slot_item(GameState *state, int slot)
 {
 	int item = state->backpack[slot];
 
-	if (item == ITEM_NONE)
+	if (item == ITEM_NONE) {
+		audio_play(SOUND_UI_DENY);
 		return;
+	}
 
-	if (state->map.tiles[state->player_row][state->player_col] != TILE_EMPTY)
+	if (state->map.tiles[state->player_row][state->player_col] != TILE_EMPTY) {
+		audio_play(SOUND_UI_DENY);
 		return;
+	}
 
 	state->map.tiles[state->player_row][state->player_col] = item_to_tile(item);
 	state->backpack[slot] = ITEM_NONE;
+	audio_play(SOUND_ITEM_DROP);
 }
 
 static void do_portal(GameState *state, int c, int r)
@@ -939,6 +1012,7 @@ static void do_portal(GameState *state, int c, int r)
 	}
 
 	/* 确认落点后进入传送过场：蓝色入口在起点、红色出口在终点同时展开 */
+	audio_play(SOUND_PORTAL_CHARGE);
 	state->portal_src_col = state->player_col;
 	state->portal_src_row = state->player_row;
 	state->portal_dst_col = c;
@@ -968,6 +1042,7 @@ static void cancel_portal(GameState *state)
 {
 	int slot = state->portal_pending_slot;
 
+	audio_play(SOUND_PORTAL_CANCEL);
 	if (slot >= 0 && slot < BACKPACK_SLOTS && state->backpack[slot] == ITEM_NONE)
 		state->backpack[slot] = ITEM_PORTAL;
 
@@ -1033,6 +1108,8 @@ static void open_pause(GameState *state)
 	s_menu_pressed = -1;
 	s_slot_pressed = -1;
 	s_discard_pressed = -1;
+	s_pause_volume_pressed = -1;
+	audio_play(SOUND_MENU_TOGGLE);
 }
 
 static int choice_enabled(const GameState *state, int c)
@@ -1091,12 +1168,15 @@ static void confirm_cleared_choice(GameState *state)
 			enter_level(state, state->current_level + 1);
 		break;
 	case CHOICE_RESTART:
+		audio_play(SOUND_RESTART);
 		game_reset(state);
 		break;
 	case CHOICE_LEVEL_SELECT:
+		audio_play(SOUND_UI_CONFIRM);
 		go_level_select(state, 1);
 		break;
 	case CHOICE_EXIT:
+		audio_play(SOUND_UI_CONFIRM);
 		state->quit = 1;
 		break;
 	default:
@@ -1108,12 +1188,15 @@ static void confirm_failed_choice(GameState *state)
 {
 	switch (state->choice) {
 	case FAIL_CHOICE_RESTART:
+		audio_play(SOUND_RESTART);
 		game_reset(state);
 		break;
 	case FAIL_CHOICE_LEVEL_SELECT:
+		audio_play(SOUND_UI_CONFIRM);
 		go_level_select(state, 1);
 		break;
 	case FAIL_CHOICE_EXIT:
+		audio_play(SOUND_UI_CONFIRM);
 		state->quit = 1;
 		break;
 	default:
@@ -1143,6 +1226,7 @@ static void resume_play_from_pause(GameState *state)
 		state->magnet_fly_start += paused;
 	state->cam_tick = now;
 	state->phase = PHASE_PLAYING;
+	audio_play(SOUND_MENU_TOGGLE);
 }
 
 static void confirm_pause_choice(GameState *state)
@@ -1151,16 +1235,27 @@ static void confirm_pause_choice(GameState *state)
 	case PAUSE_RESUME:
 		resume_play_from_pause(state);
 		break;
+	case PAUSE_VOLUME:
+		/* 音量行由左右键或鼠标音量条调整，Enter 不触发动作 */
+		break;
+	case PAUSE_MUTE:
+		audio_toggle_mute();
+		audio_play(SOUND_UI_CONFIRM);
+		break;
 	case PAUSE_RESTART:
+		audio_play(SOUND_RESTART);
 		game_reset(state);
 		break;
 	case PAUSE_LEVEL_SELECT:
+		audio_play(SOUND_UI_CONFIRM);
 		go_level_select(state, 1);
 		break;
 	case PAUSE_SPLASH:
+		audio_play(SOUND_UI_CONFIRM);
 		go_splash(state);
 		break;
 	case PAUSE_EXIT:
+		audio_play(SOUND_UI_CONFIRM);
 		state->quit = 1;
 		break;
 	default:
@@ -1179,15 +1274,20 @@ static void handle_splash_mouse(GameState *state, const UiMouseEvent *msg)
 
 	hit = splash_hit_button(msg->x, msg->y);
 	if (msg->type == UI_MOUSE_MOVE) {
-		if (hit >= 0)
+		if (hit >= 0 && state->splash_choice != hit) {
 			state->splash_choice = hit;
+			audio_play(SOUND_UI_MOVE);
+		}
 	} else if (msg->type == UI_MOUSE_LBUTTON_DOWN) {
 		s_mouse_pressed = hit;
-		if (hit >= 0)
+		if (hit >= 0 && state->splash_choice != hit) {
 			state->splash_choice = hit;
+			audio_play(SOUND_UI_MOVE);
+		}
 	} else {
 		if (s_mouse_pressed >= 0 && hit == s_mouse_pressed) {
 			state->splash_choice = hit;
+			audio_play(SOUND_UI_CONFIRM);
 			if (hit == SPLASH_START)
 				go_level_select(state, 0);
 			else
@@ -1212,12 +1312,16 @@ static void handle_select_mouse(GameState *state, const UiMouseEvent *msg)
 	int hit;
 
 	if (msg->type == UI_MOUSE_WHEEL) {
+		int old_scroll = state->select_scroll_row;
+
 		if (state->select_scroll_drag)
 			return;
 		if (msg->wheel > 0)
 			select_scroll_by(state, -1);
 		else if (msg->wheel < 0)
 			select_scroll_by(state, 1);
+		if (state->select_scroll_row != old_scroll)
+			audio_play(SOUND_UI_MOVE);
 		return;
 	}
 
@@ -1256,20 +1360,29 @@ static void handle_select_mouse(GameState *state, const UiMouseEvent *msg)
 
 	hit = level_select_hit(state, msg->x, msg->y);
 	if (msg->type == UI_MOUSE_MOVE) {
-		if (select_choice_usable(state, hit))
+		if (select_choice_usable(state, hit) && state->select_choice != hit) {
 			state->select_choice = hit;
+			audio_play(SOUND_UI_MOVE);
+		}
 	} else if (msg->type == UI_MOUSE_LBUTTON_DOWN) {
 		s_mouse_pressed = hit;
-		if (select_choice_usable(state, hit))
+		if (select_choice_usable(state, hit) && state->select_choice != hit) {
 			state->select_choice = hit;
+			audio_play(SOUND_UI_MOVE);
+		}
 	} else {
-		if (s_mouse_pressed >= 0 && hit == s_mouse_pressed &&
-			select_choice_usable(state, hit)) {
-			state->select_choice = hit;
-			if (hit == state->level_count)
-				go_splash(state);
-			else
-				enter_level(state, hit);
+		if (s_mouse_pressed >= 0 && hit == s_mouse_pressed) {
+			if (select_choice_usable(state, hit)) {
+				state->select_choice = hit;
+				if (hit == state->level_count) {
+					audio_play(SOUND_UI_BACK);
+					go_splash(state);
+				} else {
+					enter_level(state, hit);
+				}
+			} else if (hit >= 0 && hit < state->level_count) {
+				audio_play(SOUND_UI_DENY);
+			}
 		}
 		s_mouse_pressed = -1;
 	}
@@ -1290,18 +1403,38 @@ static void handle_pause_mouse(GameState *state, const UiMouseEvent *msg)
 
 	hit = pause_hit_button(msg->x, msg->y);
 	if (msg->type == UI_MOUSE_MOVE) {
-		if (hit >= 0)
+		if (hit >= 0 && state->pause_choice != hit) {
 			state->pause_choice = hit;
+			audio_play(SOUND_UI_MOVE);
+		}
 	} else if (msg->type == UI_MOUSE_LBUTTON_DOWN) {
 		s_mouse_pressed = hit;
-		if (hit >= 0)
+		if (hit >= 0 && state->pause_choice != hit) {
 			state->pause_choice = hit;
+			audio_play(SOUND_UI_MOVE);
+		}
+		if (hit == PAUSE_VOLUME)
+			s_pause_volume_pressed = pause_volume_hit_segment(msg->x, msg->y);
+		else
+			s_pause_volume_pressed = -1;
 	} else {
 		if (s_mouse_pressed >= 0 && hit == s_mouse_pressed) {
 			state->pause_choice = hit;
-			confirm_pause_choice(state);
+			if (hit == PAUSE_VOLUME) {
+				int seg = pause_volume_hit_segment(msg->x, msg->y);
+
+				if (seg >= 0 && seg == s_pause_volume_pressed) {
+					if (audio_volume_set(seg))
+						audio_play(SOUND_UI_MOVE);
+					else
+						audio_play(SOUND_UI_DENY);
+				}
+			} else {
+				confirm_pause_choice(state);
+			}
 		}
 		s_mouse_pressed = -1;
+		s_pause_volume_pressed = -1;
 	}
 }
 
@@ -1320,12 +1453,16 @@ static void handle_mouse(GameState *state, const UiMouseEvent *msg)
 
 	hit = dialog_hit_button(state, msg->x, msg->y);
 	if (msg->type == UI_MOUSE_MOVE) {
-		if (hit >= 0)
+		if (hit >= 0 && state->choice != hit) {
 			state->choice = hit;
+			audio_play(SOUND_UI_MOVE);
+		}
 	} else if (msg->type == UI_MOUSE_LBUTTON_DOWN) {
 		s_mouse_pressed = hit;
-		if (hit >= 0)
+		if (hit >= 0 && state->choice != hit) {
 			state->choice = hit;
+			audio_play(SOUND_UI_MOVE);
+		}
 	} else {
 		if (s_mouse_pressed >= 0 && hit == s_mouse_pressed) {
 			state->choice = hit;
@@ -1350,12 +1487,16 @@ static void handle_failed_mouse(GameState *state, const UiMouseEvent *msg)
 
 	hit = fail_dialog_hit_button(msg->x, msg->y);
 	if (msg->type == UI_MOUSE_MOVE) {
-		if (hit >= 0)
+		if (hit >= 0 && state->choice != hit) {
 			state->choice = hit;
+			audio_play(SOUND_UI_MOVE);
+		}
 	} else if (msg->type == UI_MOUSE_LBUTTON_DOWN) {
 		s_mouse_pressed = hit;
-		if (hit >= 0)
+		if (hit >= 0 && state->choice != hit) {
 			state->choice = hit;
+			audio_play(SOUND_UI_MOVE);
+		}
 	} else {
 		if (s_mouse_pressed >= 0 && hit == s_mouse_pressed) {
 			state->choice = hit;
@@ -1460,9 +1601,15 @@ static void handle_splash_keys(GameState *state, int foreground)
 	(void)poll_key_edge(KEY_ESCAPE, foreground);
 	/* 菜单界面下无需额外同步游玩按键状态，raylib 按键边沿按帧自然失效 */
 
-	if (up || down)
+	if (up || down) {
+		int old_choice = state->splash_choice;
+
 		state->splash_choice = (state->splash_choice == SPLASH_START) ? SPLASH_EXIT : SPLASH_START;
+		if (state->splash_choice != old_choice)
+			audio_play(SOUND_UI_MOVE);
+	}
 	if (enter) {
+		audio_play(SOUND_UI_CONFIRM);
 		if (state->splash_choice == SPLASH_START)
 			go_level_select(state, 0);
 		else
@@ -1483,12 +1630,14 @@ static void handle_select_keys(GameState *state, int foreground)
 	int enter = poll_key_edge(KEY_ENTER, foreground);
 	int esc = poll_key_edge(KEY_ESCAPE, foreground);
 	int cur = state->select_choice;
+	int old_choice = state->select_choice;
 	int n = state->level_count;
 	int i;
 
 	/* 菜单界面下无需额外同步游玩按键状态，raylib 按键边沿按帧自然失效 */
 
 	if (esc) {
+		audio_play(SOUND_UI_BACK);
 		go_splash(state);
 		return;
 	}
@@ -1553,12 +1702,19 @@ static void handle_select_keys(GameState *state, int foreground)
 		select_ensure_visible(state, state->select_choice);
 	}
 
+	if (state->select_choice != old_choice)
+		audio_play(SOUND_UI_MOVE);
+
 	if (enter) {
 		cur = state->select_choice;
-		if (cur == n)
+		if (cur == n) {
+			audio_play(SOUND_UI_BACK);
 			go_splash(state);
-		else if (cur >= 0 && cur < n && state->levels[cur].unlocked)
+		} else if (cur >= 0 && cur < n && state->levels[cur].unlocked) {
 			enter_level(state, cur);
+		} else if (cur >= 0 && cur < n) {
+			audio_play(SOUND_UI_DENY);
+		}
 	}
 }
 
@@ -1566,8 +1722,11 @@ static void handle_pause_keys(GameState *state, int foreground)
 {
 	int up = poll_key_edge('W', foreground) | poll_key_edge(KEY_UP, foreground);
 	int down = poll_key_edge('S', foreground) | poll_key_edge(KEY_DOWN, foreground);
+	int left = poll_key_edge('A', foreground) | poll_key_edge(KEY_LEFT, foreground);
+	int right = poll_key_edge('D', foreground) | poll_key_edge(KEY_RIGHT, foreground);
 	int enter = poll_key_edge(KEY_ENTER, foreground);
 	int esc = poll_key_edge(KEY_ESCAPE, foreground);
+	int old_choice = state->pause_choice;
 
 	/* 菜单界面下无需额外同步游玩按键状态，raylib 按键边沿按帧自然失效 */
 
@@ -1575,6 +1734,14 @@ static void handle_pause_keys(GameState *state, int foreground)
 		state->pause_choice--;
 	if (down && state->pause_choice < PAUSE_COUNT - 1)
 		state->pause_choice++;
+	if (state->pause_choice != old_choice)
+		audio_play(SOUND_UI_MOVE);
+	if (state->pause_choice == PAUSE_VOLUME && (left || right)) {
+		if (audio_volume_step(right ? 1 : -1))
+			audio_play(SOUND_UI_MOVE);
+		else
+			audio_play(SOUND_UI_DENY);
+	}
 	if (esc) {
 		resume_play_from_pause(state);
 		return;
@@ -1590,6 +1757,7 @@ static void handle_cleared_keys(GameState *state, int foreground)
 	int up = poll_key_edge('W', foreground) | poll_key_edge(KEY_UP, foreground);
 	int down = poll_key_edge('S', foreground) | poll_key_edge(KEY_DOWN, foreground);
 	int enter = poll_key_edge(KEY_ENTER, foreground);
+	int old_choice = state->choice;
 
 	/* 结算框不响应 Esc 关闭，仅轮询以保持按键状态同步 */
 	(void)poll_key_edge(KEY_ESCAPE, foreground);
@@ -1603,6 +1771,8 @@ static void handle_cleared_keys(GameState *state, int foreground)
 		move_cleared_choice(state, 0, -1);
 	if (down)
 		move_cleared_choice(state, 0, 1);
+	if (state->choice != old_choice)
+		audio_play(SOUND_UI_MOVE);
 	if (enter)
 		confirm_cleared_choice(state);
 }
@@ -1614,12 +1784,14 @@ static void handle_failed_keys(GameState *state, int foreground)
 	int enter = poll_key_edge(KEY_ENTER, foreground);
 	int restart = poll_key_edge('R', foreground);
 	int cur = state->choice;
+	int old_choice = state->choice;
 
 	/* 失败结算框不响应 Esc 关闭，仅轮询以保持按键状态同步 */
 	(void)poll_key_edge(KEY_ESCAPE, foreground);
 
 	/* 失败结算框按 R 直接重新开始本关 */
 	if (restart) {
+		audio_play(SOUND_RESTART);
 		game_reset(state);
 		return;
 	}
@@ -1630,6 +1802,8 @@ static void handle_failed_keys(GameState *state, int foreground)
 		state->choice = cur - 1;
 	else if (right && cur < FAIL_CHOICE_COUNT - 1)
 		state->choice = cur + 1;
+	if (state->choice != old_choice)
+		audio_play(SOUND_UI_MOVE);
 	if (enter)
 		confirm_failed_choice(state);
 }
@@ -1670,6 +1844,8 @@ void input_handle(GameState *state)
 	int mx, my;
 
 	update_visual_clock(state, now);
+	foreground = platform_is_foreground(GetWindowHandle());
+	handle_audio_shortcuts(foreground);
 
 	/* 推进清雾阶段与移动动画；局内菜单暂停期间冻结计时 */
 	if (state->screen == SCREEN_GAME && state->phase != PHASE_PAUSED) {
@@ -1732,8 +1908,6 @@ void input_handle(GameState *state)
 		state->phase != PHASE_FAILED)
 		s_mouse_pressed = -1;
 
-	foreground = platform_is_foreground(GetWindowHandle());
-
 	if (state->screen == SCREEN_SPLASH) {
 		handle_splash_keys(state, foreground);
 	} else if (state->screen == SCREEN_LEVEL_SELECT) {
@@ -1778,6 +1952,7 @@ void input_handle(GameState *state)
 				start_gray_open(state, gray_transition_radius(state));
 				start_ring_open(state, ring_from);
 				state->backpack_open = 1;
+				audio_play(SOUND_BACKPACK_OPEN);
 				closing = 0;
 			}
 		} else if (tab_down) {
@@ -1789,6 +1964,7 @@ void input_handle(GameState *state)
 				start_gray_open(state, from);
 				start_ring_open(state, ring_from);
 				state->backpack_open = 1;
+				audio_play(SOUND_BACKPACK_OPEN);
 			}
 		} else {
 			s_tab_locked = 0;
@@ -1803,6 +1979,7 @@ void input_handle(GameState *state)
 				s_discard_pressed = -1;
 				start_ring_close(state, ring_from);
 				start_gray_close(state, from);
+				audio_play(SOUND_BACKPACK_CLOSE);
 				closing = 1;
 			}
 		}
@@ -1853,6 +2030,7 @@ void input_handle(GameState *state)
 			if (!closing && !gray_transition_closing(state)) {
 				/* 游玩中按 R 立即重开本关，不弹菜单、不写存档 */
 				if (poll_key_edge('R', foreground)) {
+					audio_play(SOUND_RESTART);
 					game_reset(state);
 					return;
 				}
@@ -1872,16 +2050,20 @@ void input_handle(GameState *state)
 			poll_key_edge(KEY_SPACE, foreground) |
 			IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
 
-		if (restart)
+		if (restart) {
+			audio_play(SOUND_RESTART);
 			game_reset(state);
-		else if (skip)
+		} else if (skip) {
+			audio_play(SOUND_UI_CONFIRM);
 			finish_fail_anim(state);
+		}
 	} else if (state->phase == PHASE_FAILED) {
 		handle_failed_keys(state, foreground);
 	} else if (state->phase == PHASE_PAUSED) {
 		handle_pause_keys(state, foreground);
 	} else if (state->phase == PHASE_FATAL) {
 		if (poll_key_edge(KEY_ENTER, foreground)) {
+			audio_play(SOUND_UI_CONFIRM);
 			if (state->fatal_from_select)
 				go_level_select(state, 1);
 			else

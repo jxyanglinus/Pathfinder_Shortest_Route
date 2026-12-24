@@ -5,9 +5,9 @@
 ## 项目概览
 
 - Windows 平台 2D 网格寻宝游戏「探路者：最短路径」，使用 raylib 5.5 与 w64devkit 工具链构建。
-- 源码为 C 风格 C++11，按模块平铺在 `src/` 与 `include/`（`main` 主循环、`map` 地图与存档、`render` 渲染、`input` 输入与状态推进、`platform` Win32 平台集成、`timebase` raylib 时间基准）。
-- 关卡资源位于 `maps/`（`levels.txt` 与 `levels/levelXX.dat`），字体资源位于 `resources/fonts/`（Fusion Pixel 12px `zh_hans` 与授权文件），构建时由 CMake 分别同步到 `build/maps/` 与 `build/fonts/`。
-- `build/` 为构建与运行产物目录，不纳入版本控制；运行期存档为可执行文件旁的 `build/save.txt`。
+- 源码为 C 风格 C++11，按模块平铺在 `src/` 与 `include/`（`main` 主循环、`map` 地图与存档、`render` 渲染、`input` 输入与状态推进、`audio` 音效与音乐模块、`platform` Win32 平台集成、`timebase` raylib 时间基准）。
+- 关卡资源位于 `maps/`（`levels.txt` 与 `levels/levelXX.dat`），字体资源位于 `resources/fonts/`（Fusion Pixel 12px `zh_hans` 与授权文件），音频资源位于 `resources/audio/`（`sfx/` 音效与 `bgm/` 氛围音乐，由 `tools/audio_gen.py` 离线生成），构建时由 CMake 分别同步到 `build/maps/`、`build/fonts/` 与 `build/audio/`。
+- `build/` 为构建与运行产物目录，不纳入版本控制；运行期存档与音频偏好为可执行文件旁的 `build/save.txt` 与 `build/settings.txt`。
 
 ## 构建与运行
 
@@ -18,7 +18,7 @@ export PATH="/d/Program Files/raylib-w64devkit/bin:$PATH"
 cmake --build build
 ```
 
-- 产物为 `build/Pathfinder.exe`，构建会自动执行 `SyncMaps`、`SyncFonts` 同步地图与字体资源，并复制 `app_icon.png`。
+- 产物为 `build/Pathfinder.exe`，构建会自动执行 `SyncMaps`、`SyncFonts`、`SyncAudio` 同步地图、字体与音频资源，并复制 `app_icon.png`。
 - 仅在首次配置或构建目录缺失时才需要重新执行 `cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release` 并显式指定 w64devkit 的 `gcc/g++` 与 `-DRAYLIB_DIR="D:/Program Files/raylib-w64devkit"`，完整命令见 `README.md`。
 - 编译器为 w64devkit 的 GCC，工程保持 `CMAKE_CXX_STANDARD 11`；勿使用 C++14/17 特性。
 - 源码与运行期字符串均保持 UTF-8，不再使用 `-fexec-charset=GBK`；raylib 文本接口按 UTF-8 处理中文。raylib 静态库与系统链接库（`opengl32 gdi32 winmm shell32 user32 imm32`）已在 `CMakeLists.txt` 显式列出，不要删除。
@@ -29,6 +29,7 @@ cmake --build build
 - 新增源码放 `src/xxx.cpp`、头文件放 `include/xxx.h`，保持现有平铺模块结构；沿用现有配色宏、辅助函数与中文注释风格。
 - 不要在同时包含 `<raylib.h>` 的编译单元里包含 `<windows.h>`（`Rectangle`、`CloseWindow`、`ShowCursor` 等会冲突）。DPI 感知、IME 禁用、前台判断与无边框全屏切换封装在 `src/platform.cpp`，通过 `include/platform.h` 调用；`platform_now_ms` 由 `src/timebase.cpp` 基于 raylib `GetTime()` 提供；`map.cpp` 使用 raylib `GetApplicationDirectory`、`LoadFileData`/`SaveFileText` 等文件接口，不再引入 `<windows.h>`；窗口图标在 `main.cpp` 中用 `LoadImage` + `SetWindowIcon` 设置（`resources/app_icon.png` 构建时复制到可执行文件旁）。
 - 中文字体使用随项目分发的 Fusion Pixel 12px proportional `zh_hans`（OFL 1.1，`resources/fonts/`），`render.cpp` 通过 raylib `LoadFontData` 按当前渲染比例的设备像素字号（`round(逻辑字号 × 缩放系数)`）按需生成字形图集，并将字形灰度按阈值二值化为硬边像素后再 `GenImageFontAtlas` 打包，用 `DrawTextEx`/`MeasureTextEx`/`GetGlyphIndex` 绘制与测量，不再使用 GDI 字形烘焙或抗锯齿柔边。界面与关卡名字符集集中在 `include/font_charset.h`；新增包含新中文字符的文案或关卡名时需同步补充该字符集并确认字体文件包含该字符，否则会显示缺字，并在改动文案后实机确认排版。`wrap_text` 按完整 UTF-8 码点断行。
+- 音频统一封装在 `include/audio.h` / `src/audio.cpp`：`audio_init` 在 `InitWindow` 后初始化 raylib 音频设备并读取 `settings.txt`，`audio_update` 每帧推进音乐流/淡入淡出/避让与连收金币补播，退出时 `audio_shutdown` 释放；音效只由 `input.cpp` 的状态变更事件触发，禁止在渲染循环中播放；设备不可用或资源缺失时静默降级。资源全部为单声道 44100 Hz 16-bit PCM WAV，位于 `resources/audio/`，重新生成用 `python tools/audio_gen.py`（标准库、固定随机种子，构建与运行不依赖 Python）；音量 5 档与静音偏好保存在可执行文件旁 `settings.txt`，不改动 `save.txt`。局内菜单包含“音量”（5 段条，左右调整/点击设档）与“静音”行，全局快捷键 `M`/`-`/`=` 在各界面与失败动画/结算期间均生效，并显示顶部提示条。
 - 绘制原语显式接收 `Color` 与线宽参数，不再维护全局填充/描边/文字颜色状态；`ui_font(height, weight)` 仅管理字号与字重，粗体通过按设备像素缩放的双绘偏移模拟。粗线圆使用 `DrawRing`，椭圆粗线与椭圆弧按起止弧度采样绘制。
 - 输入统一通过 raylib 状态轮询（`IsKeyPressed`、`IsKeyDown`、`GetMousePosition`、`IsMouseButtonPressed/Released`、`GetMouseWheelMove`）转换为 `UiMouseEvent` 与交互，按键边沿直接使用 raylib 帧边沿接口并仅在窗口为前台时生效；保留 `platform_disable_ime` 等输入法处理，避免中文输入法拦截。raylib 默认 Esc 会退出，需保持 `SetExitKey(KEY_NULL)`。
 - 主循环由 raylib `SetTargetFPS(60)` 与 `EndDrawing` 统一控制约 60 帧节拍；`platform_now_ms` 基于 raylib `GetTime()`，动效与过渡按真实时间推进；暂停时需冻结相关计时，恢复时补偿起始时间戳，避免动画跳变。`winmm` 仍链接给 raylib 内部计时接口使用，平台层不再直接依赖 QPC/Sleep 等待。
@@ -44,7 +45,7 @@ cmake --build build
 - 改动前先读相关代码与 `dev-details/project_description.md` 对应章节；行为、界面或数值变更后同步更新该规格文档，玩家可见的构建/操作/关卡变化再同步更新 `README.md`，两份文档分工不重复。
 - 只做请求范围内的改动，不顺手重构或添加无关功能。
 - 实机验证用临时 PowerShell 脚本放在仓库外（如系统 Temp 目录）启动 `build/Pathfinder.exe`，通过置顶窗口、`keybd_event`/`mouse_event` 注入输入并截图检查；raylib 按扫描码识别按键，注入 `PageUp`/`PageDown`/方向键等需带上 `MapVirtualKey` 扫描码与扩展键标志，并预留首帧资源初始化时间后再注入。
-- 需要临时改写 `build/save.txt` 或 `build/maps/` 时，验证结束后必须恢复原状，不把临时状态留在仓库中。
+- 需要临时改写 `build/save.txt`、`build/settings.txt` 或 `build/maps/` 时，验证结束后必须恢复原状，不把临时状态留在仓库中。
 - 涉及视觉或交互动效的改动，尽量抓取关键阶段截图确认效果后再汇报。
 
 ## 协作硬规则
