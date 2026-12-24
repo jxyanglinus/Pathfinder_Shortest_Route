@@ -6329,21 +6329,26 @@ static void intro_draw_vine(int slide, int x, int length)
 	}
 }
 
-/* 中央符文封印：覆盖阶段由暗渐亮并轻微脉动，展开时随两扇门分开 */
+/* 中央符文封印：合拢时仅微亮，闭合停留后渐亮并轻微脉动，展开时随两扇门分开 */
 static void intro_draw_seal(int slide, double elapsed, int cx, int cy)
 {
-	double cover_t = elapsed / (double)INTRO_COVER_MS;
-	double pulse, glow;
+	double glow_t, pulse, glow;
 	Color carve = COL_RGB(58, 76, 84);
 	Color rune_col, core_col;
 	int dx, dy;
 
-	if (cover_t < 0.0)
-		cover_t = 0.0;
-	if (cover_t > 1.0)
-		cover_t = 1.0;
+	if (elapsed < (double)INTRO_CLOSE_MS) {
+		glow_t = 0.15 + 0.08 * (elapsed / (double)INTRO_CLOSE_MS);
+	} else if (elapsed < (double)(INTRO_CLOSE_MS + INTRO_HOLD_MS)) {
+		glow_t = (elapsed - (double)INTRO_CLOSE_MS) / 180.0;
+		if (glow_t > 1.0)
+			glow_t = 1.0;
+		glow_t = 0.23 + 0.77 * glow_t;
+	} else {
+		glow_t = 1.0;
+	}
 	pulse = 0.82 + 0.18 * sin(elapsed * 0.018);
-	glow = (0.30 + 0.70 * cover_t) * pulse;
+	glow = glow_t * pulse;
 	if (glow > 1.0)
 		glow = 1.0;
 	rune_col = intro_mix(carve, COL_ACCENT, glow);
@@ -6524,13 +6529,23 @@ static void draw_level_intro(const GameState *state)
 	unsigned long now = platform_now_ms();
 	double elapsed = (state->intro_start == 0 || now < state->intro_start)
 		? 0.0 : (double)(now - state->intro_start);
+	double close_end = (double)INTRO_CLOSE_MS;
+	double hold_end = (double)(INTRO_CLOSE_MS + INTRO_HOLD_MS);
 	double title_a, hint_a;
 	int slide = 0;
 
 	if (elapsed > (double)INTRO_TOTAL_MS)
 		elapsed = (double)INTRO_TOTAL_MS;
-	if (elapsed > (double)INTRO_COVER_MS) {
-		double t = (elapsed - (double)INTRO_COVER_MS) / (double)INTRO_OPEN_MS;
+
+	if (elapsed < close_end) {
+		double t = elapsed / close_end;
+		double eased = t * t * (3.0 - 2.0 * t);
+
+		/* 合拢途中两扇石门之间露出原屏幕内容，保持原样不加压暗遮罩 */
+		slide = (int)((1.0 - eased) * (double)(WIN_W / 2) + 0.5);
+		slide = (slide / TILE_PX) * TILE_PX;
+	} else if (elapsed > hold_end) {
+		double t = (elapsed - hold_end) / (double)INTRO_OPEN_MS;
 		double eased;
 
 		if (t < 0.0)
@@ -6540,14 +6555,22 @@ static void draw_level_intro(const GameState *state)
 		eased = t * t * (3.0 - 2.0 * t);
 		slide = (int)(eased * (double)(WIN_W / 2) + 0.5);
 		slide = (slide / TILE_PX) * TILE_PX;
+	} else {
+		slide = 0;
 	}
 
 	intro_draw_door(slide, elapsed);
 
-	if (elapsed < (double)INTRO_COVER_MS)
-		title_a = elapsed / 90.0;
-	else
-		title_a = 1.0 - (elapsed - (double)INTRO_COVER_MS) / 160.0;
+	if (elapsed < close_end) {
+		title_a = 0.0;
+		hint_a = 0.0;
+	} else if (elapsed <= hold_end) {
+		title_a = (elapsed - close_end) / 90.0;
+		hint_a = (elapsed - close_end) / 120.0;
+	} else {
+		title_a = 1.0 - (elapsed - hold_end) / 160.0;
+		hint_a = 1.0 - (elapsed - hold_end) / 240.0;
+	}
 	if (title_a < 0.0)
 		title_a = 0.0;
 	if (title_a > 1.0)
@@ -6555,10 +6578,6 @@ static void draw_level_intro(const GameState *state)
 	if (title_a > 0.01)
 		draw_intro_title(state, title_a);
 
-	if (elapsed < (double)INTRO_COVER_MS)
-		hint_a = elapsed / 120.0;
-	else
-		hint_a = 1.0 - (elapsed - (double)INTRO_COVER_MS) / 240.0;
 	if (hint_a < 0.0)
 		hint_a = 0.0;
 	if (hint_a > 1.0)
@@ -6687,6 +6706,8 @@ void render_frame(const GameState *state)
 		ClearBackground(BLACK);
 		BeginMode2D(view_cam);
 		draw_level_select(state);
+		if (state->intro_stage != INTRO_STAGE_NONE)
+			draw_level_intro(state);
 		draw_audio_toast();
 		EndMode2D();
 		EndTextureMode();
@@ -6730,7 +6751,7 @@ void render_frame(const GameState *state)
 			BeginMode2D(view_cam);
 			gfx_draw_scene_to_screen(gray_radius);
 			draw_gameplay_overlays(state, portal_active);
-			if (state->phase == PHASE_INTRO)
+			if (state->intro_stage != INTRO_STAGE_NONE)
 				draw_level_intro(state);
 			draw_audio_toast();
 			EndMode2D();
@@ -6741,7 +6762,7 @@ void render_frame(const GameState *state)
 			BeginMode2D(view_cam);
 			draw_gameplay_base(state, portal_active);
 			draw_gameplay_overlays(state, portal_active);
-			if (state->phase == PHASE_INTRO)
+			if (state->intro_stage != INTRO_STAGE_NONE)
 				draw_level_intro(state);
 			draw_audio_toast();
 			EndMode2D();

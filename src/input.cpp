@@ -159,7 +159,7 @@ static void ring_anim_advance(GameState *state)
 	}
 }
 
-void game_reset(GameState *state)
+static void reset_level_state(GameState *state)
 {
 	int r, c;
 	int i;
@@ -194,11 +194,6 @@ void game_reset(GameState *state)
 	state->door_bump_start = 0;
 	state->door_bump_col = 0;
 	state->door_bump_row = 0;
-	state->phase = PHASE_INTRO;
-	state->intro_start = platform_now_ms();
-	/* 清空触发进关的按键队列，避免下一帧被开场动画当作跳过输入 */
-	while (GetKeyPressed() != 0)
-		;
 
 	for (i = 0; i < BACKPACK_SLOTS; i++)
 		state->backpack[i] = ITEM_NONE;
@@ -238,11 +233,32 @@ void game_reset(GameState *state)
 	s_tab_locked = 0;
 }
 
+/* 开始进关开场过渡：先播放石门合拢动画并保留当前屏幕内容，闭合后再应用待执行的新关卡或重置 */
+static void begin_intro_transition(GameState *state, int action, int level_index)
+{
+	if (state->intro_stage != INTRO_STAGE_NONE)
+		return;
+	state->intro_stage = INTRO_STAGE_CLOSING;
+	state->intro_start = platform_now_ms();
+	state->intro_pending_action = action;
+	state->intro_pending_level = level_index;
+	/* 清空触发进关的按键队列，避免下一帧被开场动画当作跳过输入 */
+	while (GetKeyPressed() != 0)
+		;
+}
+
+void game_reset(GameState *state)
+{
+	begin_intro_transition(state, INTRO_PENDING_RESET, state->current_level);
+}
+
 /* 结束进关开场动画，解锁游玩阶段并把镜头计时对齐当前时刻 */
 static void finish_level_intro(GameState *state)
 {
-	if (state->phase != PHASE_INTRO)
+	if (state->intro_stage == INTRO_STAGE_NONE)
 		return;
+	state->intro_stage = INTRO_STAGE_NONE;
+	state->intro_pending_action = INTRO_PENDING_NONE;
 	state->phase = PHASE_PLAYING;
 	state->cam_tick = platform_now_ms();
 	state->play_menu_hover = 0;
@@ -383,24 +399,47 @@ static void go_level_select(GameState *state, int preserve)
 	}
 }
 
+/* 石门完全闭合（或被跳过）时应用待执行的新关卡或重置，随后展开露出新关卡画面 */
+static void apply_pending_intro_transition(GameState *state)
+{
+	if (state->intro_pending_action == INTRO_PENDING_ENTER_LEVEL) {
+		int index = state->intro_pending_level;
+
+		if (index >= 0 && index < state->level_count) {
+			state->current_level = index;
+			switch_screen(state, SCREEN_GAME);
+			state->map = state->intro_pending_map;
+			state->map_status = state->intro_pending_map_status;
+			state->fatal_from_select = 0;
+			reset_level_state(state);
+			state->phase = PHASE_INTRO;
+		}
+	} else if (state->intro_pending_action == INTRO_PENDING_RESET) {
+		reset_level_state(state);
+		state->phase = PHASE_INTRO;
+	}
+	state->intro_pending_action = INTRO_PENDING_NONE;
+}
+
 static void enter_level(GameState *state, int index)
 {
 	if (index < 0 || index >= state->level_count)
 		return;
 
-	state->current_level = index;
-	switch_screen(state, SCREEN_GAME);
-	state->map_status = map_load(&state->map, state->levels[index].map_path,
-		state->levels[index].map_type);
-	if (state->map_status != MAP_OK) {
+	/* 先预加载地图校验，加载失败直接进入异常页，不播放开场动画 */
+	state->intro_pending_map_status = map_load(&state->intro_pending_map,
+		state->levels[index].map_path, state->levels[index].map_type);
+	if (state->intro_pending_map_status != MAP_OK) {
+		state->current_level = index;
+		switch_screen(state, SCREEN_GAME);
+		state->map_status = state->intro_pending_map_status;
 		state->fatal_from_select = 1;
 		state->phase = PHASE_FATAL;
 		audio_play(SOUND_ERROR);
 		return;
 	}
 
-	state->fatal_from_select = 0;
-	game_reset(state);
+	begin_intro_transition(state, INTRO_PENDING_ENTER_LEVEL, index);
 	audio_play(SOUND_LEVEL_START);
 }
 
@@ -1878,12 +1917,21 @@ void input_handle(GameState *state)
 	foreground = platform_is_foreground(GetWindowHandle());
 	handle_audio_shortcuts(foreground);
 
-	/* 进关开场动画：锁定全部游玩交互，仅允许跳过或等待动画自然结束 */
-	if (state->screen == SCREEN_GAME && state->phase == PHASE_INTRO) {
+	/* 进关开场过渡：合拢期间保持原屏幕内容，闭合后切换关卡/重置并展开；全程锁定输入仅允许跳过 */
+	if (state->intro_stage != INTRO_STAGE_NONE) {
 		unsigned long elapsed = now >= state->intro_start ? now - state->intro_start : 0;
+		int skip = intro_skip_pressed(foreground);
 
-		if (elapsed >= (unsigned long)INTRO_TOTAL_MS || intro_skip_pressed(foreground))
+		if (state->intro_stage == INTRO_STAGE_CLOSING) {
+			if (elapsed >= (unsigned long)INTRO_CLOSE_MS || skip) {
+				apply_pending_intro_transition(state);
+				state->intro_stage = INTRO_STAGE_REVEAL;
+				if (skip || elapsed >= (unsigned long)INTRO_TOTAL_MS)
+					finish_level_intro(state);
+			}
+		} else if (elapsed >= (unsigned long)INTRO_TOTAL_MS || skip) {
 			finish_level_intro(state);
+		}
 		return;
 	}
 

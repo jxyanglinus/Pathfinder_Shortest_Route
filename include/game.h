@@ -19,10 +19,11 @@
 #define CAM_FOLLOW_TAU_MS 90.0
 #define CAM_MAX_LAG       72.0
 
-/* 进关开场动画：全屏石门幕布覆盖保持时长与向两侧展开时长 */
-#define INTRO_COVER_MS 350
+/* 进关开场动画：左右石门合拢、闭合停留与向两侧展开时长 */
+#define INTRO_CLOSE_MS 350
+#define INTRO_HOLD_MS  300
 #define INTRO_OPEN_MS  550
-#define INTRO_TOTAL_MS (INTRO_COVER_MS + INTRO_OPEN_MS)
+#define INTRO_TOTAL_MS (INTRO_CLOSE_MS + INTRO_HOLD_MS + INTRO_OPEN_MS)
 
 /* 吸铁石吸附金币：同时飞向主角的飞行金币数量上限 */
 #define MAGNET_FLY_MAX 64
@@ -210,6 +211,17 @@ typedef enum {
 	PHASE_FATAL
 } GamePhase;
 
+/* 进关开场过渡：合拢阶段保持原屏幕内容，闭合后再切换到新关卡或重置关卡并展开 */
+typedef enum {
+	INTRO_STAGE_NONE = 0,
+	INTRO_STAGE_CLOSING,
+	INTRO_STAGE_REVEAL
+} IntroStage;
+
+#define INTRO_PENDING_NONE        0
+#define INTRO_PENDING_ENTER_LEVEL 1
+#define INTRO_PENDING_RESET       2
+
 /* 失败原因：决定失败结算框的原因说明文案 */
 typedef enum {
 	FAIL_REASON_STEP_LIMIT = 0,
@@ -308,7 +320,12 @@ typedef struct {
 	int steps;
 	int coins_collected;
 	GamePhase phase;
+	int intro_stage;
 	unsigned long intro_start;
+	int intro_pending_action;
+	int intro_pending_level;
+	MapData intro_pending_map;
+	MapStatus intro_pending_map_status;
 	int choice;
 	int run_stars;
 	int fail_reason;
