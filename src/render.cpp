@@ -3507,8 +3507,14 @@ static void draw_prompt(const GameState *state)
 	gfx_text_out(bx + 10, by + 5, text, st_tcolor);
 }
 
-/* 背包内有道具时，屏幕底部居中提示按住 Tab 呼出背包 */
-#define TAB_HINT_BOTTOM 24
+/* 屏幕底部居中操作提示条：常驻提示按 R 快速重开本关，背包有道具时同行追加按住 Tab 打开背包 */
+#define BOTTOM_HINT_BOTTOM 24
+
+typedef struct {
+	const char *pre;
+	const char *key;
+	const char *post;
+} KeyHint;
 
 static int backpack_has_item(const GameState *state)
 {
@@ -3521,58 +3527,86 @@ static int backpack_has_item(const GameState *state)
 	return 0;
 }
 
-static void draw_tab_hint(const GameState *state)
+static int key_hint_width(const KeyHint *h, int *pre_w, int *key_w, int *post_w)
+{
+	ui_font(18, FW_BOLD);
+	*pre_w = gfx_text_width(h->pre);
+	*key_w = gfx_text_width(h->key);
+	*post_w = gfx_text_width(h->post);
+	return *pre_w + 8 + (*key_w + 14) + 8 + *post_w;
+}
+
+static void draw_key_hint(const KeyHint *h, int *x, int cy, int pre_w, int key_w, int post_w)
 {
 	Color st_tcolor = { 255, 255, 255, 255 };
+	int pre_h = gfx_text_height(h->pre);
+	int key_h = gfx_text_height(h->key);
+	int post_h = gfx_text_height(h->post);
+	int key_box_w = key_w + 14;
+	int key_box_h = key_h + 6;
 
-	const char *pre = "按住";
-	const char *key = "Tab";
-	const char *post = "打开背包";
-	int pre_w, pre_h, key_w, key_h, post_w, post_h;
-	int key_box_w, key_box_h;
+	st_tcolor = COL_TEXT_DIM;
+	gfx_text_out(*x, cy - pre_h / 2, h->pre, st_tcolor);
+	*x += pre_w + 8;
+
+	draw_round_box(*x, cy - key_box_h / 2, *x + key_box_w - 1,
+		cy - key_box_h / 2 + key_box_h - 1, 6, COL_RGB(36, 48, 66), COL_ACCENT);
+	st_tcolor = COL_ACCENT;
+	gfx_text_out(*x + (key_box_w - key_w) / 2, cy - key_h / 2, h->key, st_tcolor);
+	*x += key_box_w + 8;
+
+	st_tcolor = COL_TEXT;
+	gfx_text_out(*x, cy - post_h / 2, h->post, st_tcolor);
+	*x += post_w;
+}
+
+static void draw_bottom_hints(const GameState *state)
+{
+	Color st_tcolor = { 255, 255, 255, 255 };
+	KeyHint tab_hint = { "按住", "Tab", "打开背包" };
+	KeyHint restart_hint = { "按", "R", "快速重开本关" };
+	int show_tab = backpack_has_item(state);
+	int tab_pre_w = 0, tab_key_w = 0, tab_post_w = 0;
+	int r_pre_w, r_key_w, r_post_w;
+	int tab_w = 0, r_w, sep_w = 0;
+	int pre_h, key_h, post_h, key_box_h;
 	int box_w, box_h, bx, by;
 	int x, cy;
 
-	if (!backpack_has_item(state))
-		return;
 	if (state->backpack_open || state->portal_targeting ||
 		state->gray_trans != GRAY_TRANS_NONE || ring_anim_closing_active(state))
 		return;
 
 	ui_font(18, FW_BOLD);
-	pre_w = gfx_text_width(pre);
-	pre_h = gfx_text_height(pre);
-	key_w = gfx_text_width(key);
-	key_h = gfx_text_height(key);
-	post_w = gfx_text_width(post);
-	post_h = gfx_text_height(post);
-
-	key_box_w = key_w + 14;
+	r_w = key_hint_width(&restart_hint, &r_pre_w, &r_key_w, &r_post_w);
+	if (show_tab) {
+		tab_w = key_hint_width(&tab_hint, &tab_pre_w, &tab_key_w, &tab_post_w);
+		sep_w = gfx_text_width("·") + 20;
+	}
+	pre_h = gfx_text_height("按住");
+	key_h = gfx_text_height("Tab");
+	post_h = gfx_text_height("打开背包");
 	key_box_h = key_h + 6;
-	box_w = pre_w + 8 + key_box_w + 8 + post_w + 28;
+	box_w = (show_tab ? tab_w + sep_w : 0) + r_w + 28;
 	box_h = (key_box_h > pre_h ? key_box_h : pre_h) + 16;
 	if (box_h < post_h + 16)
 		box_h = post_h + 16;
 	bx = WIN_W / 2 - box_w / 2;
-	by = WIN_H - TAB_HINT_BOTTOM - box_h;
+	by = WIN_H - BOTTOM_HINT_BOTTOM - box_h;
 
 	draw_round_box(bx, by, bx + box_w - 1, by + box_h - 1, 8,
 		COL_UI_BG, COL_UI_BORDER);
 
 	cy = by + box_h / 2;
 	x = bx + 14;
-	st_tcolor = COL_TEXT_DIM;
-	gfx_text_out(x, cy - pre_h / 2, pre, st_tcolor);
-	x += pre_w + 8;
-
-	draw_round_box(x, cy - key_box_h / 2, x + key_box_w - 1,
-		cy - key_box_h / 2 + key_box_h - 1, 6, COL_RGB(36, 48, 66), COL_ACCENT);
-	st_tcolor = COL_ACCENT;
-	gfx_text_out(x + (key_box_w - key_w) / 2, cy - key_h / 2, key, st_tcolor);
-	x += key_box_w + 8;
-
-	st_tcolor = COL_TEXT;
-	gfx_text_out(x, cy - post_h / 2, post, st_tcolor);
+	if (show_tab) {
+		draw_key_hint(&tab_hint, &x, cy, tab_pre_w, tab_key_w, tab_post_w);
+		x += 10;
+		st_tcolor = COL_TEXT_DIM;
+		gfx_text_out(x, cy - gfx_text_height("·") / 2, "·", st_tcolor);
+		x += gfx_text_width("·") + 10;
+	}
+	draw_key_hint(&restart_hint, &x, cy, r_pre_w, r_key_w, r_post_w);
 }
 
 /* 传送门选点状态：高亮 5x5 内合法落点与当前悬停格 */
@@ -6205,7 +6239,7 @@ static void draw_gameplay_base(const GameState *state, int portal_active)
 	BeginMode2D(gfx_viewport_camera());
 	if (state->phase == PHASE_PLAYING && !portal_active) {
 		draw_prompt(state);
-		draw_tab_hint(state);
+		draw_bottom_hints(state);
 	}
 	draw_hud(state);
 	if (state->phase == PHASE_PLAYING)
