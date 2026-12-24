@@ -1801,6 +1801,36 @@ static void screen_px(int x0, int y0, int lx, int ly, int lw, int lh, Color col)
 		x0 + (lx + lw) * TILE_PX - 1, y0 + (ly + lh) * TILE_PX - 1, st_fill);
 }
 
+/* 为像素块颜色附加透明度，用于开门、碎屑等短时动效的淡出 */
+static Color color_alpha(Color col, double alpha)
+{
+	if (alpha <= 0.0)
+		alpha = 0.0;
+	if (alpha >= 1.0)
+		alpha = 1.0;
+	col.a = (unsigned char)(alpha * 255.0 + 0.5);
+	return col;
+}
+
+/* 裁剪到 24x24 符石门格范围内的局部像素块绘制，避免开门滑动的门叶越出当前格 */
+static void screen_px_clip(int x0, int y0, int lx, int ly, int lw, int lh, Color col)
+{
+	int x1 = lx + lw;
+	int y1 = ly + lh;
+
+	if (lx < 0)
+		lx = 0;
+	if (ly < 0)
+		ly = 0;
+	if (x1 > 24)
+		x1 = 24;
+	if (y1 > 24)
+		y1 = 24;
+	if (x1 <= lx || y1 <= ly)
+		return;
+	screen_px(x0, y0, lx, ly, x1 - lx, y1 - ly, col);
+}
+
 /* 起终点标记：像素符文空心方框，蓝起红终，四边中点带脉动光点 */
 static void draw_cell_marker(int col, int row, int is_end, unsigned long now)
 {
@@ -2157,6 +2187,148 @@ static void draw_push_anim(const GameState *state, unsigned long elapsed)
 
 		if (de < 200UL)
 			draw_push_debris(state->push_to_col, state->push_to_row, de);
+	}
+}
+
+/* 石钥开启符文石门的动效：门叶向两侧滑开并淡出，中央金色符文闪光、菱形符文波扩散与像素火花四散 */
+static void draw_door_unlock_anim(const GameState *state)
+{
+	unsigned long now = anim_time_now(state);
+	unsigned long elapsed;
+	int x0, y0, cx, cy, r, c;
+	double t, open, frame_a, leaf_a, beam, wt;
+	int slide, i;
+	Color col;
+
+	if (!state->door_anim_active || state->door_anim_start == 0)
+		return;
+	if (now < state->door_anim_start)
+		return;
+	elapsed = now - state->door_anim_start;
+	if (elapsed >= (unsigned long)DOOR_UNLOCK_MS)
+		return;
+
+	c = state->door_anim_col;
+	r = state->door_anim_row;
+	x0 = c * CELL_SIZE;
+	y0 = r * CELL_SIZE;
+	cx = x0 + CELL_SIZE / 2;
+	cy = y0 + CELL_SIZE / 2;
+	t = (double)elapsed / (double)DOOR_UNLOCK_MS;
+
+	/* 0~55% 加速滑开，随后门框与门叶淡出 */
+	if (t < 0.55) {
+		double u = t / 0.55;
+
+		open = 1.0 - (1.0 - u) * (1.0 - u);
+	} else {
+		open = 1.0;
+	}
+	slide = (int)(open * 7.0 + 0.5);
+	frame_a = t < 0.30 ? 1.0 : 1.0 - (t - 0.30) / 0.50;
+	leaf_a = t < 0.52 ? 1.0 : 1.0 - (t - 0.52) / 0.40;
+	if (frame_a < 0.0)
+		frame_a = 0.0;
+	if (leaf_a < 0.0)
+		leaf_a = 0.0;
+
+	/* 门框：与静态符文石门一致的石质边框，整体渐隐 */
+	if (frame_a > 0.01) {
+		col = color_alpha(COL_BOULDER_EDGE, frame_a);
+		screen_px_clip(x0, y0, 1, 1, 23, 23, col);
+		col = color_alpha(COL_DOOR_FRAME, frame_a);
+		screen_px_clip(x0, y0, 2, 2, 21, 21, col);
+		col = color_alpha(COL_DOOR_FRAME_HI, frame_a * 0.95);
+		screen_px_clip(x0, y0, 3, 2, 19, 1, col);
+		screen_px_clip(x0, y0, 2, 3, 1, 18, col);
+		col = color_alpha(COL_BOULDER_LO, frame_a * 0.9);
+		screen_px_clip(x0, y0, 3, 22, 19, 1, col);
+		screen_px_clip(x0, y0, 22, 3, 1, 19, col);
+	}
+
+	/* 门叶：左右两扇石板向两侧滑出视线并淡出 */
+	if (leaf_a > 0.01) {
+		/* 左门叶 */
+		col = color_alpha(COL_DOOR_LEAF, leaf_a);
+		screen_px_clip(x0, y0, 4 - slide, 4, 8, 16, col);
+		col = color_alpha(COL_DOOR_LEAF_HI, leaf_a);
+		screen_px_clip(x0, y0, 5 - slide, 5, 6, 14, col);
+		col = color_alpha(COL_BOULDER_EDGE, leaf_a);
+		screen_px_clip(x0, y0, 4 - slide, 20, 8, 1, col);
+
+		/* 右门叶 */
+		col = color_alpha(COL_DOOR_LEAF, leaf_a);
+		screen_px_clip(x0, y0, 13 + slide, 4, 8, 16, col);
+		col = color_alpha(COL_DOOR_LEAF_HI, leaf_a);
+		screen_px_clip(x0, y0, 14 + slide, 5, 6, 14, col);
+		col = color_alpha(COL_BOULDER_EDGE, leaf_a);
+		screen_px_clip(x0, y0, 13 + slide, 20, 8, 1, col);
+	}
+
+	/* 中央亮缝与金色符文闪光：开门过半时最亮，随后渐隐 */
+	beam = t < 0.45 ? t / 0.45 : (1.0 - t) / 0.55;
+	if (beam > 0.02) {
+		Color bright = mix_color(COL_DOOR_RUNE, COL_RGB(255, 255, 255), 0.72);
+		Color gold = mix_color(COL_KEY_RUNE, COL_RGB(255, 250, 220), 0.35 + 0.45 * beam);
+		int rd = 2 + (int)(open * 2.0);
+
+		col = color_alpha(COL_DOOR_RUNE, beam * 0.30);
+		screen_px_clip(x0, y0, 10, 6, 4, 12, col);
+		col = color_alpha(bright, beam * 0.90);
+		screen_px_clip(x0, y0, 11, 4, 2, 16, col);
+
+		for (i = -rd; i <= rd; i++) {
+			int w = rd - (i < 0 ? -i : i);
+
+			col = color_alpha(gold, beam * 0.85);
+			screen_px_clip(x0, y0, 12 - w, 11 + i, w * 2 + 1, 1, col);
+		}
+	}
+
+	/* 菱形符文波：从门心向外扩散并淡出的青色像素轮廓 */
+	if (t > 0.16 && t < 0.95) {
+		int rad;
+		int dx;
+
+		wt = (t - 0.16) / 0.79;
+		rad = 3 + (int)(wt * 9.0 + 0.5);
+		col = color_alpha(mix_color(COL_DOOR_RUNE, COL_RGB(255, 255, 255), 0.35),
+			(1.0 - wt) * 0.75);
+		for (dx = -rad; dx <= rad; dx++) {
+			int ad = dx < 0 ? -dx : dx;
+			int dy = rad - ad;
+
+			screen_px_clip(x0, y0, 12 + dx, 11 + dy, 1, 1, col);
+			if (dy > 0)
+				screen_px_clip(x0, y0, 12 + dx, 11 - dy, 1, 1, col);
+		}
+	}
+
+	/* 解锁火花：青色、金色与白色像素块从门心四散并随高度略微上浮 */
+	for (i = 0; i < 12; i++) {
+		unsigned int h = tile_hash(i, r * 7 + c * 13, 73);
+		double ang = (double)(h % 360u) / 360.0 * 2.0 * COIN_PI;
+		double speed = 16.0 + (double)((h >> 9) % 24u);
+		double delay = (double)(i % 4) * 0.035;
+		double pt = t <= delay ? 0.0 : (t - delay) / (1.0 - delay);
+		double dist, alpha;
+		int px, py;
+
+		if (pt <= 0.0)
+			continue;
+		dist = speed * (1.0 - (1.0 - pt) * (1.0 - pt));
+		alpha = (1.0 - pt) * 0.95;
+		if (pt < 0.18)
+			alpha *= pt / 0.18;
+		px = cx + (int)(cos(ang) * dist);
+		py = cy - 6 + (int)(sin(ang) * dist * 0.85 - pt * 8.0);
+		if (i % 3 == 0)
+			col = COL_DOOR_RUNE;
+		else if (i % 3 == 1)
+			col = COL_KEY_RUNE;
+		else
+			col = COL_RGB(238, 250, 255);
+		gfx_box_fill(px - 2, py - 2, px + 1, py + 1, color_alpha(col, alpha));
 	}
 }
 
@@ -5834,6 +6006,7 @@ static void draw_gameplay_base(const GameState *state, int portal_active)
 		apply_fog_mask(state);
 	BeginMode2D(gfx_world_draw_camera());
 	draw_magnet_coins(state);
+	draw_door_unlock_anim(state);
 	if (!portal_active)
 		draw_player(state);
 	if (state->phase == PHASE_FAILING || state->phase == PHASE_FAILED)

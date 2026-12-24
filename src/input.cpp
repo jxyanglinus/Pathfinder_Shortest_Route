@@ -156,6 +156,10 @@ void game_reset(GameState *state)
 	state->push_to_col = 0;
 	state->push_to_row = 0;
 	state->push_destroyed = 0;
+	state->door_anim_active = 0;
+	state->door_anim_start = 0;
+	state->door_anim_col = 0;
+	state->door_anim_row = 0;
 	state->phase = PHASE_PLAYING;
 
 	for (i = 0; i < BACKPACK_SLOTS; i++)
@@ -393,6 +397,8 @@ static void start_level_failed(GameState *state, int reason)
 	state->push_to_col = 0;
 	state->push_to_row = 0;
 	state->push_destroyed = 0;
+	state->door_anim_active = 0;
+	state->door_anim_start = 0;
 	state->backpack_open = 0;
 	state->selected_slot = -1;
 	state->portal_targeting = 0;
@@ -550,9 +556,13 @@ static void try_move(GameState *state, int dc, int dr)
 		state->push_to_row = br;
 		state->push_destroyed = crushed;
 	} else if (target == TILE_DOOR) {
-		/* 持石钥走入符文石门：消耗 1 把石钥并开启该格 */
+		/* 持石钥走入符文石门：消耗 1 把石钥并开启该格，播放开门动画 */
 		state->keys_held--;
 		state->map.tiles[nr][nc] = TILE_EMPTY;
+		state->door_anim_active = 1;
+		state->door_anim_start = now;
+		state->door_anim_col = nc;
+		state->door_anim_row = nr;
 	}
 
 	state->player_col = nc;
@@ -581,6 +591,14 @@ static void update_movement(GameState *state, unsigned long now)
 			state->push_active = 0;
 			state->push_start = 0;
 		}
+	}
+
+	/* 符文石门开启动画结束后清理状态 */
+	if (state->door_anim_active && state->door_anim_start != 0 &&
+		now >= state->door_anim_start &&
+		now - state->door_anim_start >= (unsigned long)DOOR_UNLOCK_MS) {
+		state->door_anim_active = 0;
+		state->door_anim_start = 0;
 	}
 
 	if (state->move_active && state->move_start != 0 &&
@@ -1089,6 +1107,8 @@ static void resume_play_from_pause(GameState *state)
 		state->move_anim_start += paused;
 	if (state->push_active && state->push_start != 0)
 		state->push_start += paused;
+	if (state->door_anim_active && state->door_anim_start != 0)
+		state->door_anim_start += paused;
 	if (state->magnet_fly_count > 0 && state->magnet_fly_start != 0)
 		state->magnet_fly_start += paused;
 	state->cam_tick = now;

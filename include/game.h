@@ -55,6 +55,9 @@
 /* 超出步数上限后的藤蔓吞噬失败动画时长 */
 #define FAIL_ANIM_MS 1500
 
+/* 石钥开启符文石门的视觉动画时长 */
+#define DOOR_UNLOCK_MS 380
+
 /* 地图文件中的网格字符 */
 #define TILE_EMPTY  '0'
 #define TILE_WALL   '1'
@@ -306,6 +309,10 @@ typedef struct {
 	int push_to_col;
 	int push_to_row;
 	int push_destroyed;
+	int door_anim_active;
+	unsigned long door_anim_start;
+	int door_anim_col;
+	int door_anim_row;
 	int quit;
 	int backpack[BACKPACK_SLOTS];
 	int magnet_uses;
