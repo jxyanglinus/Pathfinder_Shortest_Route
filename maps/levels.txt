@@ -15,3 +15,9 @@
 14|levels/level14.dat|迷雾回廊|fog|85|74
 15|levels/level15.dat|界雾穿行|fog|117|105
 16|levels/level16.dat|终焉迷城|fog|121|113
+17|levels/level17.dat|石钥回廊|normal|66|62
+18|levels/level18.dat|荆棘之径|normal|52|48
+19|levels/level19.dat|石墩破棘|normal|55|51
+20|levels/level20.dat|雾锁石门|fog|110|102
+21|levels/level21.dat|雾中石墩|fog|71|63
+22|levels/level22.dat|雾锁重门|fog|135|123

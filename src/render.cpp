@@ -81,6 +81,25 @@
 #define COL_ITEM_LAMP_FLAME_CORE COL_RGB(255, 244, 176)
 #define COL_GROUND_SHADOW     COL_RGB(40, 43, 37)
 
+/* 遗迹机关配色：苔藓石墩、荆棘陷阱、遗迹石钥与符文石门 */
+#define COL_BOULDER_BASE   COL_RGB(94, 106, 90)
+#define COL_BOULDER_HI     COL_RGB(146, 160, 132)
+#define COL_BOULDER_LO     COL_RGB(52, 62, 54)
+#define COL_BOULDER_EDGE   COL_RGB(24, 30, 26)
+#define COL_KEY_STONE      COL_RGB(206, 212, 200)
+#define COL_KEY_HI         COL_RGB(246, 250, 240)
+#define COL_KEY_LO         COL_RGB(118, 126, 120)
+#define COL_KEY_EDGE       COL_RGB(38, 44, 42)
+#define COL_KEY_RUNE       COL_RGB(240, 196, 72)
+#define COL_THORN_PIT      COL_RGB(16, 22, 18)
+#define COL_THORN_BONE     COL_RGB(220, 210, 184)
+#define COL_THORN_BONE_HI  COL_RGB(255, 248, 224)
+#define COL_DOOR_FRAME     COL_RGB(84, 96, 92)
+#define COL_DOOR_FRAME_HI  COL_RGB(128, 142, 132)
+#define COL_DOOR_LEAF      COL_RGB(42, 50, 56)
+#define COL_DOOR_LEAF_HI   COL_RGB(62, 74, 78)
+#define COL_DOOR_RUNE      COL_RGB(108, 214, 238)
+
 #define RING_RADIUS    92
 #define RING_SLOT_SIZE 40
 
@@ -814,6 +833,75 @@ static void draw_coin(int cx, int cy, int radius)
 	ui_font(radius * 3 / 2, FW_BOLD);
 	st_tcolor = COL_COIN_TEXT;
 	gfx_text_out(cx - gfx_text_width("$") / 2, cy - gfx_text_height("$") / 2, "$", st_tcolor);
+}
+
+/* 遗迹石钥像素图标：灰白石质圆环柄、钥身与阶梯钥齿，中心嵌金色符文微光；glow 0..1 控制微光亮度 */
+static void draw_key_icon(int cx, int cy, int r, double glow)
+{
+	Color st_fill = { 0, 0, 0, 255 };
+	Color st_line = { 0, 0, 0, 255 };
+	int st_width = 1;
+	int ring_r = r * 2 / 5;
+	int ring_cy = cy - r * 3 / 5;
+	int shaft_w = r / 4;
+	int tooth_h = r / 6;
+	int base_y = ring_cy + ring_r;
+	int hi_w;
+
+	if (shaft_w < 2)
+		shaft_w = 2;
+	if (tooth_h < 1)
+		tooth_h = 1;
+	hi_w = shaft_w / 3;
+	if (hi_w < 1)
+		hi_w = 1;
+
+	/* 圆环柄：外圈暗边与内圈石质，环心透出背景 */
+	st_width = gfx_line_width(r / 3 + 1);
+	st_line = COL_KEY_EDGE;
+	gfx_disc_stroke(cx, ring_cy, ring_r, st_width, st_line);
+	st_width = gfx_line_width(r / 3);
+	st_line = COL_KEY_STONE;
+	gfx_disc_stroke(cx, ring_cy, ring_r, st_width, st_line);
+	st_width = gfx_line_width(r / 8 + 1);
+	st_line = COL_KEY_HI;
+	gfx_disc_stroke(cx - r / 16, ring_cy - r / 16, ring_r, st_width, st_line);
+
+	/* 钥身：暗边包裹石质长条并带左侧高光 */
+	st_fill = COL_KEY_EDGE;
+	gfx_box_fill(cx - shaft_w / 2 - 1, base_y - 1, cx + shaft_w / 2 + 1, cy + r, st_fill);
+	st_fill = COL_KEY_STONE;
+	gfx_box_fill(cx - shaft_w / 2, base_y, cx + shaft_w / 2, cy + r - 1, st_fill);
+	st_fill = COL_KEY_HI;
+	gfx_box_fill(cx - shaft_w / 2, base_y, cx - shaft_w / 2 + hi_w - 1, cy + r - 1, st_fill);
+
+	/* 钥齿：右侧两枚阶梯齿 */
+	st_fill = COL_KEY_EDGE;
+	gfx_box_fill(cx + shaft_w / 2, cy + r / 4 - 1, cx + r * 3 / 5 + 1,
+		cy + r / 4 + tooth_h + 1, st_fill);
+	gfx_box_fill(cx + shaft_w / 2, cy + r * 3 / 5 - 1, cx + r * 3 / 5 + 1,
+		cy + r * 3 / 5 + tooth_h + 1, st_fill);
+	st_fill = COL_KEY_STONE;
+	gfx_box_fill(cx + shaft_w / 2 + 1, cy + r / 4, cx + r * 3 / 5,
+		cy + r / 4 + tooth_h, st_fill);
+	gfx_box_fill(cx + shaft_w / 2 + 1, cy + r * 3 / 5, cx + r * 3 / 5,
+		cy + r * 3 / 5 + tooth_h, st_fill);
+	st_fill = COL_KEY_LO;
+	gfx_box_fill(cx + r * 2 / 5, cy + r * 3 / 5 + tooth_h, cx + r * 3 / 5,
+		cy + r * 3 / 5 + tooth_h, st_fill);
+
+	/* 金色符文微光 */
+	{
+		Color rune = mix_color(COL_KEY_RUNE, COL_RGB(255, 246, 200), 0.25 + 0.6 * glow);
+		int rp = (r >= 16) ? 2 : 1;
+
+		st_fill = rune;
+		gfx_box_fill(cx - rp, cy - r / 6 - rp, cx + rp, cy - r / 6 + rp, st_fill);
+		if (glow > 0.55) {
+			st_fill = mix_color(rune, COL_RGB(255, 255, 255), 0.4);
+			gfx_box_fill(cx - r / 8, cy - r / 3, cx + r / 8, cy - r / 4, st_fill);
+		}
+	}
 }
 
 /* 道具图标：传送门为多层旋涡圆环，吸铁石为带描边与高光的 U 形磁铁，雾灯为玻璃罩油灯，地图与背包槽位共用；
@@ -1767,12 +1855,243 @@ static void draw_drifting_spores(const GameState *state, unsigned long now)
 	}
 }
 
+/* ===== 遗迹机关绘制：石墩、荆棘、石钥与符文石门，均按 4px 像素网格程序化绘制 ===== */
+static void px_moss_cluster(int x0, int y0, int w, int h, int count, unsigned int seed);
+
+/* 苔藓石墩：72×68 圆角石体，灰绿石面、明暗倒角、顶部苔藓斑块与底部投影，与墙体砖块明显区分 */
+static void draw_boulder_at(int cx, int cy, unsigned int seed)
+{
+	Color st_fill = { 0, 0, 0, 255 };
+	int l = ((cx - 36) / 4) * 4;
+	int t = ((cy - 34) / 4) * 4;
+
+	st_fill = COL_GROUND_SHADOW;
+	gfx_oval_fill(cx - 32, cy + 20, cx + 32, cy + 34, st_fill);
+
+	/* 外轮廓与石体 */
+	gfx_round_box_fill(l, t, l + 71, t + 67, 16, 16, COL_BOULDER_EDGE);
+	gfx_round_box_fill(l + 4, t + 4, l + 67, t + 63, 12, 12, COL_BOULDER_BASE);
+
+	/* 顶部受光面与底部暗面 */
+	gfx_round_box_fill(l + 8, t + 8, l + 63, t + 27, 8, 8,
+		mix_color(COL_BOULDER_BASE, COL_BOULDER_HI, 0.38));
+	gfx_round_box_fill(l + 8, t + 45, l + 63, t + 59, 8, 8,
+		mix_color(COL_BOULDER_BASE, COL_BOULDER_LO, 0.55));
+
+	/* 左侧与顶部倒角高光、右侧与底部暗边 */
+	st_fill = COL_BOULDER_HI;
+	gfx_box_fill(l + 7, t + 15, l + 10, t + 44, st_fill);
+	st_fill = mix_color(COL_BOULDER_HI, COL_BOULDER_BASE, 0.35);
+	gfx_box_fill(l + 15, t + 7, l + 52, t + 10, st_fill);
+	st_fill = COL_BOULDER_LO;
+	gfx_box_fill(l + 61, t + 16, l + 64, t + 48, st_fill);
+	gfx_box_fill(l + 16, t + 57, l + 55, t + 60, st_fill);
+
+	/* 石面裂纹 */
+	st_fill = COL_BOULDER_EDGE;
+	gfx_box_fill(l + 28, t + 22, l + 31, t + 31, st_fill);
+	gfx_box_fill(l + 32, t + 32, l + 35, t + 39, st_fill);
+	gfx_box_fill(l + 44, t + 34, l + 47, t + 43, st_fill);
+
+	/* 顶部苔藓斑块 */
+	px_moss_cluster(l + 12, t + 4, 40, 16, 9, seed);
+	px_moss_cluster(l + 40, t + 12, 24, 12, 4, seed + 37);
+}
+
+/* 荆棘陷阱：暗色地缝、盘绕的苔藓荆棘与骨白色尖刺，尖刺亮度随视觉时钟轻微脉动 */
+static void draw_thorn_tile(int x0, int y0, unsigned long now, unsigned int seed)
+{
+	Color st_fill = { 0, 0, 0, 255 };
+	double pulse = 0.5 + 0.5 * sin(
+		(double)((now + (unsigned long)(seed % 16) * 137UL) % 1800UL) / 1800.0 *
+		2.0 * COIN_PI);
+	Color spike = mix_color(COL_THORN_BONE, COL_THORN_BONE_HI, 0.15 + 0.55 * pulse);
+	int i;
+
+	/* 暗色地缝 */
+	st_fill = COL_THORN_PIT;
+	screen_px(x0, y0, 5, 6, 15, 13, st_fill);
+	screen_px(x0, y0, 4, 8, 17, 9, st_fill);
+	st_fill = COL_VINE_SHADOW;
+	screen_px(x0, y0, 6, 7, 13, 11, st_fill);
+
+	/* 盘绕的苔藓荆棘藤蔓 */
+	st_fill = COL_VINE_MID;
+	screen_px(x0, y0, 4, 13, 7, 1, st_fill);
+	screen_px(x0, y0, 9, 12, 3, 1, st_fill);
+	screen_px(x0, y0, 11, 11, 5, 1, st_fill);
+	screen_px(x0, y0, 15, 12, 4, 1, st_fill);
+	screen_px(x0, y0, 14, 15, 6, 1, st_fill);
+	screen_px(x0, y0, 12, 16, 4, 1, st_fill);
+	screen_px(x0, y0, 8, 17, 5, 1, st_fill);
+	screen_px(x0, y0, 5, 16, 2, 2, st_fill);
+	st_fill = COL_VINE_LIGHT;
+	screen_px(x0, y0, 7, 10, 2, 1, st_fill);
+	screen_px(x0, y0, 13, 9, 2, 1, st_fill);
+	screen_px(x0, y0, 18, 13, 1, 2, st_fill);
+	screen_px(x0, y0, 10, 18, 2, 1, st_fill);
+
+	/* 骨白色尖刺：按格确定性错落分布 */
+	for (i = 0; i < 5; i++) {
+		unsigned int h = tile_hash(i, (int)(seed & 0xffu), seed + 53u);
+		int bx = 5 + (int)(h % 13u);
+		int by = 7 + (int)((h >> 8) % 9u);
+		int tall = 2 + (int)((h >> 16) % 2u);
+
+		st_fill = spike;
+		screen_px(x0, y0, bx, by, 1, tall, st_fill);
+		screen_px(x0, y0, bx - 1, by + tall - 1, 3, 1, st_fill);
+		st_fill = mix_color(COL_VINE_DARK, COL_THORN_PIT, 0.5);
+		screen_px(x0, y0, bx, by + tall + 1, 1, 1, st_fill);
+	}
+}
+
+/* 符文石门：石质门框、双扇石板门叶、发光符文印记与门框藤蔓 */
+static void draw_door_tile(int x0, int y0, unsigned long now, unsigned int seed)
+{
+	Color st_fill = { 0, 0, 0, 255 };
+	double pulse = 0.5 + 0.5 * sin(
+		(double)((now + (unsigned long)(seed % 16) * 151UL) % 2000UL) / 2000.0 *
+		2.0 * COIN_PI);
+	Color rune = mix_color(COL_DOOR_RUNE, COL_RGB(230, 250, 255), 0.15 + 0.6 * pulse);
+
+	/* 外框暗边与石质门框 */
+	st_fill = COL_BOULDER_EDGE;
+	screen_px(x0, y0, 1, 1, 23, 23, st_fill);
+	st_fill = COL_DOOR_FRAME;
+	screen_px(x0, y0, 2, 2, 21, 21, st_fill);
+	st_fill = COL_DOOR_FRAME_HI;
+	screen_px(x0, y0, 3, 2, 19, 1, st_fill);
+	screen_px(x0, y0, 2, 3, 1, 18, st_fill);
+	st_fill = COL_BOULDER_LO;
+	screen_px(x0, y0, 3, 22, 19, 1, st_fill);
+	screen_px(x0, y0, 22, 3, 1, 19, st_fill);
+
+	/* 内凹门扇：双扇石板与中缝 */
+	st_fill = COL_DOOR_LEAF;
+	screen_px(x0, y0, 4, 4, 17, 17, st_fill);
+	st_fill = COL_DOOR_LEAF_HI;
+	screen_px(x0, y0, 5, 5, 7, 15, st_fill);
+	screen_px(x0, y0, 13, 5, 7, 15, st_fill);
+	st_fill = COL_BOULDER_EDGE;
+	screen_px(x0, y0, 12, 5, 1, 15, st_fill);
+	screen_px(x0, y0, 4, 20, 17, 1, st_fill);
+
+	/* 发光符文：菱形印记与左右刻度 */
+	st_fill = rune;
+	screen_px(x0, y0, 11, 8, 3, 2, st_fill);
+	screen_px(x0, y0, 10, 10, 5, 2, st_fill);
+	screen_px(x0, y0, 11, 12, 3, 2, st_fill);
+	screen_px(x0, y0, 12, 14, 1, 3, st_fill);
+	screen_px(x0, y0, 8, 10, 1, 2, st_fill);
+	screen_px(x0, y0, 16, 10, 1, 2, st_fill);
+
+	/* 门框藤蔓缠绕 */
+	st_fill = COL_MOSS_MID;
+	screen_px(x0, y0, 2, 15, 2, 3, st_fill);
+	screen_px(x0, y0, 3, 13, 1, 2, st_fill);
+	screen_px(x0, y0, 20, 6, 2, 4, st_fill);
+	screen_px(x0, y0, 19, 10, 1, 2, st_fill);
+	st_fill = COL_MOSS_LIGHT;
+	screen_px(x0, y0, 2, 15, 1, 1, st_fill);
+	screen_px(x0, y0, 21, 7, 1, 1, st_fill);
+}
+
+/* 遗迹石钥：按行列错开浮动相位，带地面投影与金色符文微光 */
+static void draw_key_tile(int x0, int y0, int c, int r, unsigned long now)
+{
+	int cx = x0 + CELL_SIZE / 2;
+	int cy = y0 + CELL_SIZE / 2;
+	double phase = (double)((r * 5 + c * 11) % 16) * (2.0 * COIN_PI / 16.0);
+	double wave = 0.5 + 0.5 * sin((double)(now % 2400UL) / 2400.0 * 2.0 * COIN_PI +
+		phase);
+	int lift = (int)(wave * 6.0 + 0.5);
+	int draw_cy = cy - 3 - lift;
+	Color st_fill = { 0, 0, 0, 255 };
+
+	st_fill = COL_GROUND_SHADOW;
+	gfx_oval_fill(cx - 20 + lift / 3, cy + 26, cx + 20 - lift / 3, cy + 34, st_fill);
+	draw_key_icon(cx, draw_cy, 24, wave);
+}
+
+static unsigned long map_push_elapsed(const GameState *state, unsigned long now)
+{
+	if (!state->push_active || state->push_start == 0 || now < state->push_start)
+		return 0;
+	return now - state->push_start;
+}
+
+/* 压毁荆棘时石墩到达终点瞬间消散的少量 4px 碎屑 */
+static void draw_push_debris(int c, int r, unsigned long de)
+{
+	int cx = c * CELL_SIZE + CELL_SIZE / 2;
+	int cy = r * CELL_SIZE + CELL_SIZE / 2;
+	double t = (double)de / 200.0;
+	int i;
+
+	if (t > 1.0)
+		t = 1.0;
+	for (i = 0; i < 10; i++) {
+		unsigned int h = tile_hash(i, r * 7 + c * 13, 61);
+		double ang = (double)(h % 360u) / 360.0 * 2.0 * COIN_PI;
+		double dist = 8.0 + (double)((h >> 9) % 24u) * (0.4 + t * 0.8);
+		int x = cx + (int)(cos(ang) * dist);
+		int y = cy - 6 + (int)(sin(ang) * dist * 0.6) - (int)(t * t * 18.0);
+		Color col;
+
+		if (i % 3 == 0)
+			col = COL_THORN_BONE;
+		else if (i % 3 == 1)
+			col = COL_BOULDER_BASE;
+		else
+			col = COL_MOSS_MID;
+		if (t > 0.7 && (i % 2 == 0))
+			gfx_box_fill(x - 1, y - 1, x, y, col);
+		else
+			gfx_box_fill(x - 2, y - 2, x + 1, y + 1, col);
+	}
+}
+
+/* 推动动画：石墩沿缓出曲线滑向目标格；压毁荆棘时到达终点后仅剩碎屑 */
+static void draw_push_anim(const GameState *state, unsigned long elapsed)
+{
+	double fx, fy, tx, ty;
+	double t, eased;
+	int cx, cy;
+	int seed;
+
+	if (!state->push_active || state->push_start == 0)
+		return;
+	if (elapsed < (unsigned long)MOVE_ANIM_MS) {
+		fx = state->push_from_col * CELL_SIZE + CELL_SIZE / 2.0;
+		fy = state->push_from_row * CELL_SIZE + CELL_SIZE / 2.0;
+		tx = state->push_to_col * CELL_SIZE + CELL_SIZE / 2.0;
+		ty = state->push_to_row * CELL_SIZE + CELL_SIZE / 2.0;
+		t = (double)elapsed / (double)MOVE_ANIM_MS;
+		{
+			double u = 1.0 - t;
+
+			eased = 1.0 - u * u;
+		}
+		cx = (int)(fx + (tx - fx) * eased + 0.5);
+		cy = (int)(fy + (ty - fy) * eased + 0.5);
+		seed = state->push_from_row * 13 + state->push_from_col * 29 + 11;
+		draw_boulder_at(cx, cy, (unsigned int)seed);
+	} else if (state->push_destroyed) {
+		unsigned long de = elapsed - (unsigned long)MOVE_ANIM_MS;
+
+		if (de < 200UL)
+			draw_push_debris(state->push_to_col, state->push_to_row, de);
+	}
+}
+
 static void draw_map(const GameState *state)
 {
 	Color st_fill = { 0, 0, 0, 255 };
 
 	/* 局内菜单暂停时冻结金币摆动、苔藓微光与孢子漂浮；使用视觉时钟保证恢复后相位连续 */
 	unsigned long now = visual_time_now(state);
+	unsigned long push_el = map_push_elapsed(state, anim_time_now(state));
 	double t = (double)(now % (unsigned long)COIN_SWING_PERIOD_MS) /
 		COIN_SWING_PERIOD_MS;
 	int r, c;
@@ -1807,6 +2126,22 @@ static void draw_map(const GameState *state)
 	/* 轻微环境动效：苔藓微光与漂浮孢子 */
 	draw_moss_glow(state, now, c0, c1, r0, r1);
 	draw_drifting_spores(state, now);
+
+	/* 地图机关：荆棘陷阱、符文石门与遗迹石钥 */
+	for (r = r0; r <= r1; r++)
+		for (c = c0; c <= c1; c++) {
+			char tile = state->map.tiles[r][c];
+			int x = c * CELL_SIZE;
+			int y = r * CELL_SIZE;
+			unsigned int seed = (unsigned int)(r * 23 + c * 41 + 7);
+
+			if (tile == TILE_THORN)
+				draw_thorn_tile(x, y, now, seed);
+			else if (tile == TILE_DOOR)
+				draw_door_tile(x, y, now, seed);
+			else if (tile == TILE_KEY)
+				draw_key_tile(x, y, c, r, now);
+		}
 
 	for (r = r0; r <= r1; r++)
 		for (c = c0; c <= c1; c++) {
@@ -1868,6 +2203,21 @@ static void draw_map(const GameState *state)
 				draw_coin_spin(cx, cy, 30, angle);
 			}
 		}
+
+	/* 苔藓石墩：推动动画期间跳过终点格的静态绘制，改由滑动石墩接管 */
+	for (r = r0; r <= r1; r++)
+		for (c = c0; c <= c1; c++) {
+			if (state->map.tiles[r][c] != TILE_BOULDER)
+				continue;
+			if (state->push_active && state->push_start != 0 &&
+				push_el < (unsigned long)MOVE_ANIM_MS &&
+				c == state->push_to_col && r == state->push_to_row)
+				continue;
+			draw_boulder_at(c * CELL_SIZE + CELL_SIZE / 2,
+				r * CELL_SIZE + CELL_SIZE / 2,
+				(unsigned int)(r * 13 + c * 29 + 11));
+		}
+	draw_push_anim(state, push_el);
 
 	/* 玩家站在起点上时不再重复绘制起点标记，避免外圈露出蓝框 */
 	if (state->player_col != state->map.start_col ||
@@ -2698,7 +3048,11 @@ static void draw_round_box(int left, int top, int right, int bottom, int radius,
 #define HUD_COIN_RADIUS  11
 #define HUD_COIN_GAP     6
 
-static int hud_bubble_width(const char *label, const char *value, int show_coin)
+#define HUD_ICON_NONE 0
+#define HUD_ICON_COIN 1
+#define HUD_ICON_KEY  2
+
+static int hud_bubble_width(const char *label, const char *value, int icon)
 {
 	int label_w, value_w, content;
 
@@ -2708,7 +3062,7 @@ static int hud_bubble_width(const char *label, const char *value, int show_coin)
 	value_w = gfx_text_width(value);
 
 	content = label_w + HUD_ITEM_GAP + value_w;
-	if (show_coin)
+	if (icon != HUD_ICON_NONE)
 		content += HUD_COIN_RADIUS * 2 + HUD_COIN_GAP;
 
 	if (content + HUD_PAD_X * 2 < HUD_MIN_WIDTH)
@@ -2717,7 +3071,7 @@ static int hud_bubble_width(const char *label, const char *value, int show_coin)
 }
 
 static void draw_hud_bubble(int top, int width, const char *label,
-	const char *value, int show_coin, Color value_color)
+	const char *value, int icon, Color value_color)
 {
 	Color st_tcolor = { 255, 255, 255, 255 };
 
@@ -2744,8 +3098,11 @@ static void draw_hud_bubble(int top, int width, const char *label,
 	gfx_text_out(x, cy - label_h / 2, label, st_tcolor);
 	x += label_w + HUD_ITEM_GAP;
 
-	if (show_coin) {
+	if (icon == HUD_ICON_COIN) {
 		draw_coin(x + HUD_COIN_RADIUS, cy, HUD_COIN_RADIUS);
+		x += HUD_COIN_RADIUS * 2 + HUD_COIN_GAP;
+	} else if (icon == HUD_ICON_KEY) {
+		draw_key_icon(x + HUD_COIN_RADIUS, cy, HUD_COIN_RADIUS, 1.0);
 		x += HUD_COIN_RADIUS * 2 + HUD_COIN_GAP;
 	}
 
@@ -2771,19 +3128,28 @@ static void draw_hud(const GameState *state)
 	} else {
 		snprintf(buf, sizeof(buf), "%d", state->steps);
 	}
-	w = hud_bubble_width("步数", buf, 0);
-	draw_hud_bubble(top, w, "步数", buf, 0, steps_color);
+	w = hud_bubble_width("步数", buf, HUD_ICON_NONE);
+	draw_hud_bubble(top, w, "步数", buf, HUD_ICON_NONE, steps_color);
 	top += HUD_HEIGHT + HUD_GAP;
 
 	snprintf(buf, sizeof(buf), "%d / %d",
 		state->coins_collected, state->map.coin_total);
-	w = hud_bubble_width("金币收集", buf, 1);
-	draw_hud_bubble(top, w, "金币收集", buf, 1, COL_TEXT);
+	w = hud_bubble_width("金币收集", buf, HUD_ICON_COIN);
+	draw_hud_bubble(top, w, "金币收集", buf, HUD_ICON_COIN, COL_TEXT);
 	top += HUD_HEIGHT + HUD_GAP;
 
 	snprintf(buf, sizeof(buf), "(%d, %d)", state->player_col, state->player_row);
-	w = hud_bubble_width("当前坐标", buf, 0);
-	draw_hud_bubble(top, w, "当前坐标", buf, 0, COL_TEXT);
+	w = hud_bubble_width("当前坐标", buf, HUD_ICON_NONE);
+	draw_hud_bubble(top, w, "当前坐标", buf, HUD_ICON_NONE, COL_TEXT);
+
+	/* 仅含石钥或符文石门的地图显示第 4 个“石钥”气泡 */
+	if (map_has_key_door(&state->map)) {
+		top += HUD_HEIGHT + HUD_GAP;
+		snprintf(buf, sizeof(buf), "%d / %d",
+			state->keys_held, state->map.key_total);
+		w = hud_bubble_width("石钥", buf, HUD_ICON_KEY);
+		draw_hud_bubble(top, w, "石钥", buf, HUD_ICON_KEY, COL_TEXT);
+	}
 }
 
 /* 左上角菜单图标：与右上角 HUD 对齐，点击打开局内菜单 */
@@ -5320,7 +5686,10 @@ static void draw_failed(const GameState *state)
 
 	ui_font(20, FW_NORMAL);
 	st_tcolor = COL_TEXT_DIM;
-	text_center(cx, fl.top + 136, "步数已达上限，无法继续前进", st_tcolor);
+	text_center(cx, fl.top + 136,
+		state->fail_reason == FAIL_REASON_THORN
+			? "踩中荆棘陷阱" : "步数已达上限，无法继续前进",
+		st_tcolor);
 
 	snprintf(buf2, sizeof(buf2), "金币：%d / %d",
 		state->coins_collected, state->map.coin_total);

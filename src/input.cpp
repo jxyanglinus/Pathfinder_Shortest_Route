@@ -146,7 +146,16 @@ void game_reset(GameState *state)
 	state->coins_collected = 0;
 	state->choice = CHOICE_RESTART;
 	state->run_stars = 0;
+	state->fail_reason = FAIL_REASON_STEP_LIMIT;
 	state->fail_anim_start = 0;
+	state->keys_held = 0;
+	state->push_start = 0;
+	state->push_active = 0;
+	state->push_from_col = 0;
+	state->push_from_row = 0;
+	state->push_to_col = 0;
+	state->push_to_row = 0;
+	state->push_destroyed = 0;
 	state->phase = PHASE_PLAYING;
 
 	for (i = 0; i < BACKPACK_SLOTS; i++)
@@ -369,13 +378,21 @@ static void on_level_cleared(GameState *state)
 	state->choice = next_exists ? CHOICE_NEXT : CHOICE_RESTART;
 }
 
-/* 超出步数上限：锁定交互并播放藤蔓吞噬动画，结束后进入失败结算 */
-static void start_level_failed(GameState *state)
+/* 失败（步数超限或踩中荆棘）：锁定交互并播放藤蔓吞噬动画，结束后进入失败结算 */
+static void start_level_failed(GameState *state, int reason)
 {
 	unsigned long now = platform_now_ms();
 
 	state->phase = PHASE_FAILING;
+	state->fail_reason = reason;
 	state->fail_anim_start = now;
+	state->push_start = 0;
+	state->push_active = 0;
+	state->push_from_col = 0;
+	state->push_from_row = 0;
+	state->push_to_col = 0;
+	state->push_to_row = 0;
+	state->push_destroyed = 0;
 	state->backpack_open = 0;
 	state->selected_slot = -1;
 	state->portal_targeting = 0;
@@ -433,12 +450,26 @@ static void collect_coin_at(GameState *state, int c, int r)
 	}
 }
 
-/* 移动到达当前逻辑格后的效果：收集金币，踏入终点则结算 */
+/* 移动到达当前逻辑格后的效果：踏入终点优先结算，自动拾取石钥，踩中荆棘陷阱失败，收集金币 */
 static void finish_arrival_effects(GameState *state)
 {
-	collect_coin_at(state, state->player_col, state->player_row);
-	if (state->map.tiles[state->player_row][state->player_col] == TILE_END)
+	int c = state->player_col;
+	int r = state->player_row;
+	char tile = state->map.tiles[r][c];
+
+	if (tile == TILE_END) {
 		on_level_cleared(state);
+		return;
+	}
+	if (tile == TILE_KEY) {
+		state->map.tiles[r][c] = TILE_EMPTY;
+		state->keys_held++;
+	}
+	if (tile == TILE_THORN) {
+		start_level_failed(state, FAIL_REASON_THORN);
+		return;
+	}
+	collect_coin_at(state, c, r);
 }
 
 /* 普通移动：逻辑位置立即更新，渲染位置在 MOVE_ANIM_MS 内滑动到目标格；
@@ -449,13 +480,16 @@ static void try_move(GameState *state, int dc, int dr)
 	int nr = state->player_row + dr;
 	unsigned long now;
 	double from_x, from_y;
+	char target;
+	int push_boulder = 0;
 
 	if (state->phase != PHASE_PLAYING)
 		return;
 	if (nc < 0 || nc >= state->map.cols || nr < 0 || nr >= state->map.rows)
 		return;
 
-	if (state->map.tiles[nr][nc] == TILE_WALL)
+	target = state->map.tiles[nr][nc];
+	if (target == TILE_WALL)
 		return;
 
 	now = platform_now_ms();
@@ -473,10 +507,52 @@ static void try_move(GameState *state, int dc, int dr)
 		}
 	}
 
-	/* 步数已达上限时，再走一步有效移动即判定失败，不再移动角色 */
+	/* 先判定本次操作是否为有效移动：推不动石墩或无石钥撞门都不计步、不触发失败 */
+	if (target == TILE_BOULDER) {
+		int bc = nc + dc;
+		int br = nr + dr;
+		char dest;
+
+		if (bc < 0 || bc >= state->map.cols || br < 0 || br >= state->map.rows)
+			return;
+		dest = state->map.tiles[br][bc];
+		if (dest != TILE_EMPTY && dest != TILE_THORN)
+			return;
+		push_boulder = 1;
+	} else if (target == TILE_DOOR) {
+		if (state->keys_held <= 0)
+			return;
+	}
+
+	/* 步数已达上限时，再走一步有效移动即判定失败，不移动、不推墩、不消耗石钥 */
 	if (over_step_limit(state)) {
-		start_level_failed(state);
+		start_level_failed(state, FAIL_REASON_STEP_LIMIT);
 		return;
+	}
+
+	if (push_boulder) {
+		int bc = nc + dc;
+		int br = nr + dr;
+		int crushed = (state->map.tiles[br][bc] == TILE_THORN);
+
+		/* 石墩沿同方向移动或与荆棘同归于尽，玩家走入石墩原格 */
+		state->map.tiles[nr][nc] = TILE_EMPTY;
+		if (crushed) {
+			state->map.tiles[br][bc] = TILE_EMPTY;
+		} else {
+			state->map.tiles[br][bc] = TILE_BOULDER;
+		}
+		state->push_active = 1;
+		state->push_start = now;
+		state->push_from_col = nc;
+		state->push_from_row = nr;
+		state->push_to_col = bc;
+		state->push_to_row = br;
+		state->push_destroyed = crushed;
+	} else if (target == TILE_DOOR) {
+		/* 持石钥走入符文石门：消耗 1 把石钥并开启该格 */
+		state->keys_held--;
+		state->map.tiles[nr][nc] = TILE_EMPTY;
 	}
 
 	state->player_col = nc;
@@ -495,6 +571,17 @@ static void update_movement(GameState *state, unsigned long now)
 	double px, py;
 	double dt, alpha;
 	double dx, dy, dist;
+
+	/* 推动动画与压毁碎屑结束后清理推动状态 */
+	if (state->push_active && state->push_start != 0 && now >= state->push_start) {
+		unsigned long total = (unsigned long)MOVE_ANIM_MS +
+			(state->push_destroyed ? 200UL : 0UL);
+
+		if (now - state->push_start >= total) {
+			state->push_active = 0;
+			state->push_start = 0;
+		}
+	}
 
 	if (state->move_active && state->move_start != 0 &&
 		now >= state->move_start &&
@@ -801,7 +888,7 @@ static void do_portal(GameState *state, int c, int r)
 
 	/* 传送落点计 1 步，步数已达上限时同样视为再走一步而失败 */
 	if (over_step_limit(state)) {
-		start_level_failed(state);
+		start_level_failed(state, FAIL_REASON_STEP_LIMIT);
 		return;
 	}
 
@@ -1000,6 +1087,8 @@ static void resume_play_from_pause(GameState *state)
 		state->move_start += paused;
 	if (state->move_anim_start != 0)
 		state->move_anim_start += paused;
+	if (state->push_active && state->push_start != 0)
+		state->push_start += paused;
 	if (state->magnet_fly_count > 0 && state->magnet_fly_start != 0)
 		state->magnet_fly_start += paused;
 	state->cam_tick = now;
@@ -1473,10 +1562,17 @@ static void handle_failed_keys(GameState *state, int foreground)
 	int left = poll_key_edge('A', foreground) | poll_key_edge(KEY_LEFT, foreground);
 	int right = poll_key_edge('D', foreground) | poll_key_edge(KEY_RIGHT, foreground);
 	int enter = poll_key_edge(KEY_ENTER, foreground);
+	int restart = poll_key_edge('R', foreground);
 	int cur = state->choice;
 
 	/* 失败结算框不响应 Esc 关闭，仅轮询以保持按键状态同步 */
 	(void)poll_key_edge(KEY_ESCAPE, foreground);
+
+	/* 失败结算框按 R 直接重新开始本关 */
+	if (restart) {
+		game_reset(state);
+		return;
+	}
 
 	if (cur < 0 || cur >= FAIL_CHOICE_COUNT)
 		cur = FAIL_CHOICE_RESTART;
@@ -1705,6 +1801,11 @@ void input_handle(GameState *state)
 			state->play_menu_hover = (!closing && !gray_transition_closing(state) &&
 				state->gray_trans == GRAY_TRANS_NONE && play_menu_hit(mx, my)) ? 1 : 0;
 			if (!closing && !gray_transition_closing(state)) {
+				/* 游玩中按 R 立即重开本关，不弹菜单、不写存档 */
+				if (poll_key_edge('R', foreground)) {
+					game_reset(state);
+					return;
+				}
 				for (i = 0; i < 8; i++) {
 					if (poll_key_edge(play_keys[i], foreground))
 						handle_playing(state, play_keys[i]);
@@ -1715,6 +1816,16 @@ void input_handle(GameState *state)
 		}
 	} else if (state->phase == PHASE_CLEARED) {
 		handle_cleared_keys(state, foreground);
+	} else if (state->phase == PHASE_FAILING) {
+		int restart = poll_key_edge('R', foreground);
+		int skip = poll_key_edge(KEY_ENTER, foreground) |
+			poll_key_edge(KEY_SPACE, foreground) |
+			IsMouseButtonPressed(MOUSE_BUTTON_LEFT);
+
+		if (restart)
+			game_reset(state);
+		else if (skip)
+			finish_fail_anim(state);
 	} else if (state->phase == PHASE_FAILED) {
 		handle_failed_keys(state, foreground);
 	} else if (state->phase == PHASE_PAUSED) {

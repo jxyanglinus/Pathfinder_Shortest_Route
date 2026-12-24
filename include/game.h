@@ -64,6 +64,15 @@
 #define TILE_PORTAL 'T'
 #define TILE_MAGNET 'M'
 #define TILE_LAMP   'L'
+#define TILE_BOULDER 'B'
+#define TILE_THORN   'X'
+#define TILE_KEY     'K'
+#define TILE_DOOR    'D'
+
+/* 机关数量上限：石墩、石钥、符文石门各不超过 8 个，荆棘不限 */
+#define MECH_MAX_BOULDERS 8
+#define MECH_MAX_KEYS     8
+#define MECH_MAX_DOORS    8
 
 /* 道具类型与背包槽位 */
 #define BACKPACK_SLOTS 6
@@ -151,7 +160,23 @@ typedef struct {
 	int end_col;
 	int end_row;
 	int coin_total;
+	int key_total;
 } MapData;
+
+/* 地图是否包含遗迹石钥或符文石门：决定 HUD 是否显示石钥气泡 */
+static int map_has_key_door(const MapData *map)
+{
+	int c, r;
+
+	for (r = 0; r < map->rows; r++)
+		for (c = 0; c < map->cols; c++) {
+			char ch = map->original[r][c];
+
+			if (ch == TILE_KEY || ch == TILE_DOOR)
+				return 1;
+		}
+	return 0;
+}
 
 static int map_pixel_w(const MapData *map)
 {
@@ -172,6 +197,12 @@ typedef enum {
 	PHASE_FAILED,
 	PHASE_FATAL
 } GamePhase;
+
+/* 失败原因：决定失败结算框的原因说明文案 */
+typedef enum {
+	FAIL_REASON_STEP_LIMIT = 0,
+	FAIL_REASON_THORN
+} FailReason;
 
 /* 结算框选项：2x2 排布 */
 #define CHOICE_NEXT         0
@@ -265,7 +296,16 @@ typedef struct {
 	GamePhase phase;
 	int choice;
 	int run_stars;
+	int fail_reason;
 	unsigned long fail_anim_start;
+	int keys_held;
+	unsigned long push_start;
+	int push_active;
+	int push_from_col;
+	int push_from_row;
+	int push_to_col;
+	int push_to_row;
+	int push_destroyed;
 	int quit;
 	int backpack[BACKPACK_SLOTS];
 	int magnet_uses;
@@ -563,7 +603,10 @@ static int portal_target_valid(const GameState *state, int c, int r)
 		return 0;
 	if (c < 0 || c >= state->map.cols || r < 0 || r >= state->map.rows)
 		return 0;
-	if (state->map.tiles[r][c] == TILE_WALL)
+	if (state->map.tiles[r][c] == TILE_WALL ||
+		state->map.tiles[r][c] == TILE_BOULDER ||
+		state->map.tiles[r][c] == TILE_THORN ||
+		state->map.tiles[r][c] == TILE_DOOR)
 		return 0;
 	if (c == state->player_col && r == state->player_row)
 		return 0;

@@ -99,9 +99,16 @@ static int format_lines(const char *buf, long size, char lines[MAX_LINES][MAX_LI
 	return line_count;
 }
 
+/* 快速校验中的阻挡格：墙体与未压毁的荆棘陷阱均不可安全通行 */
+static int is_blocked_fast(char ch)
+{
+	return ch == TILE_WALL || ch == TILE_THORN;
+}
+
 /* 从起点四方向搜索，判断终点、所有金币与道具是否都可达。
    地图上存在传送门时，拾取后可从任意可达格向周围 5x5 传送一次，
-   因此用固定点迭代把传送门带来的新可达区域并入 visited */
+   因此用固定点迭代把传送门带来的新可达区域并入 visited；
+   荆棘陷阱视为不可安全通行的格，传送落点同样排除 */
 static int is_reachable(char tiles[MAP_MAX_ROWS][MAP_MAX_COLS],
 	int rows, int cols, int sc, int sr, int ec, int er)
 {
@@ -141,7 +148,7 @@ static int is_reachable(char tiles[MAP_MAX_ROWS][MAP_MAX_COLS],
 				continue;
 			if (visited[nr][nc])
 				continue;
-			if (tiles[nr][nc] == TILE_WALL)
+			if (is_blocked_fast(tiles[nr][nc]))
 				continue;
 
 			visited[nr][nc] = 1;
@@ -191,7 +198,7 @@ static int is_reachable(char tiles[MAP_MAX_ROWS][MAP_MAX_COLS],
 
 						if (nc < 0 || nc >= cols || nr < 0 || nr >= rows)
 							continue;
-						if (tiles[nr][nc] == TILE_WALL)
+						if (is_blocked_fast(tiles[nr][nc]))
 							continue;
 						if (visited[nr][nc])
 							continue;
@@ -215,7 +222,7 @@ static int is_reachable(char tiles[MAP_MAX_ROWS][MAP_MAX_COLS],
 					continue;
 				if (visited[nr][nc])
 					continue;
-				if (tiles[nr][nc] == TILE_WALL)
+				if (is_blocked_fast(tiles[nr][nc]))
 					continue;
 
 				visited[nr][nc] = 1;
@@ -241,6 +248,446 @@ static int is_reachable(char tiles[MAP_MAX_ROWS][MAP_MAX_COLS],
 	return 1;
 }
 
+/* ===== 含机关（B/K/D）地图的状态空间可达性校验 ===== */
+
+#define MECH_MAX_PORTALS 64
+#define MECH_MAX_STATES  500000
+
+/* 搜索状态：玩家与石墩位置、被压毁荆棘、已拾取石钥/已开启石门、传送门持有与拾取情况 */
+typedef struct {
+	short player;
+	short boulders[MECH_MAX_BOULDERS];
+	short broken_x[MECH_MAX_BOULDERS];
+	unsigned char key_mask;
+	unsigned char door_mask;
+	unsigned char portals_held;
+	unsigned char reserved;
+	unsigned long long portal_mask;
+} MechState;
+
+typedef struct {
+	int rows;
+	int cols;
+	const char (*orig)[MAP_MAX_COLS];
+	signed char k_idx[MAP_MAX_ROWS * MAP_MAX_COLS];
+	signed char d_idx[MAP_MAX_ROWS * MAP_MAX_COLS];
+	signed char t_idx[MAP_MAX_ROWS * MAP_MAX_COLS];
+	short b_orig[MECH_MAX_BOULDERS];
+	int b_total;
+	short k_pos[MECH_MAX_KEYS];
+	int k_total;
+	short d_pos[MECH_MAX_DOORS];
+	int d_total;
+	short t_pos[MECH_MAX_PORTALS];
+	int t_total;
+} MechCtx;
+
+typedef struct {
+	MechState *states;
+	int count;
+	int cap;
+	int *table;
+	int table_cap;
+} MechSearch;
+
+static unsigned int mech_popcount_u32(unsigned int v)
+{
+	unsigned int n = 0;
+
+	while (v != 0) {
+		n += v & 1u;
+		v >>= 1;
+	}
+	return n;
+}
+
+static int mech_keys_held(const MechState *s)
+{
+	return (int)mech_popcount_u32((unsigned int)s->key_mask) -
+		(int)mech_popcount_u32((unsigned int)s->door_mask);
+}
+
+static int mech_boulder_at(const MechState *s, const MechCtx *ctx, int cell)
+{
+	int i;
+
+	for (i = 0; i < ctx->b_total; i++)
+		if (s->boulders[i] == cell)
+			return i;
+	return -1;
+}
+
+static int mech_x_broken(const MechState *s, int cell)
+{
+	int i;
+
+	for (i = 0; i < MECH_MAX_BOULDERS; i++) {
+		if (s->broken_x[i] < 0)
+			break;
+		if (s->broken_x[i] == cell)
+			return 1;
+	}
+	return 0;
+}
+
+/* 按升序把被压毁的荆棘格插入列表，保持状态结构规范化便于去重 */
+static void mech_add_broken_x(MechState *s, int cell)
+{
+	int pos = 0;
+	int i;
+
+	for (i = 0; i < MECH_MAX_BOULDERS; i++) {
+		if (s->broken_x[i] < 0)
+			break;
+		if (cell > s->broken_x[i])
+			pos++;
+	}
+	for (i = MECH_MAX_BOULDERS - 1; i > pos; i--)
+		s->broken_x[i] = s->broken_x[i - 1];
+	s->broken_x[pos] = (short)cell;
+}
+
+/* 石墩能否推入指定格：0 不可推入，1 推入空地，2 推入荆棘并同归于尽 */
+static int mech_push_dest(const MechState *s, const MechCtx *ctx, int r, int c)
+{
+	char ch;
+	int cell;
+
+	if (r < 0 || r >= ctx->rows || c < 0 || c >= ctx->cols)
+		return 0;
+	cell = r * ctx->cols + c;
+	ch = ctx->orig[r][c];
+	if (ch == TILE_WALL)
+		return 0;
+	if (mech_boulder_at(s, ctx, cell) >= 0)
+		return 0;
+	if (ch == TILE_THORN)
+		return mech_x_broken(s, cell) ? 1 : 2;
+	if (ch == TILE_EMPTY || ch == TILE_BOULDER)
+		return 1;
+	if (ch == TILE_KEY) {
+		int ki = ctx->k_idx[cell];
+
+		return (ki >= 0 && (s->key_mask & (1u << ki))) ? 1 : 0;
+	}
+	if (ch == TILE_DOOR) {
+		int di = ctx->d_idx[cell];
+
+		return (di >= 0 && (s->door_mask & (1u << di))) ? 1 : 0;
+	}
+	if (ch == TILE_PORTAL) {
+		int ti = ctx->t_idx[cell];
+
+		return (ti >= 0 && (s->portal_mask & (1ULL << ti))) ? 1 : 0;
+	}
+	return 0;
+}
+
+/* 玩家进入某格后的自动到达效果：记录到访、自动拾取石钥与传送门 */
+static void mech_enter_cell(MechState *ns, const MechCtx *ctx, int r, int c,
+	int *ever)
+{
+	int cell = r * ctx->cols + c;
+	char ch = ctx->orig[r][c];
+
+	ever[cell] = 1;
+	if (ch == TILE_KEY) {
+		int ki = ctx->k_idx[cell];
+
+		if (ki >= 0)
+			ns->key_mask |= (unsigned char)(1u << ki);
+	} else if (ch == TILE_PORTAL) {
+		int ti = ctx->t_idx[cell];
+
+		if (ti >= 0 && !(ns->portal_mask & (1ULL << ti))) {
+			ns->portal_mask |= (1ULL << ti);
+			ns->portals_held++;
+		}
+	}
+}
+
+static unsigned int mech_state_hash(const MechState *s)
+{
+	const unsigned char *p = (const unsigned char *)s;
+	unsigned int h = 2166136261u;
+	size_t i;
+
+	for (i = 0; i < sizeof(MechState); i++) {
+		h ^= (unsigned int)p[i];
+		h *= 16777619u;
+	}
+	return h;
+}
+
+static int mech_table_grow(MechSearch *ms)
+{
+	int new_cap = ms->table_cap * 2;
+	int *nt = (int *)calloc((size_t)new_cap, sizeof(int));
+	int i;
+
+	if (nt == NULL)
+		return 0;
+	for (i = 0; i < ms->count; i++) {
+		unsigned int mask = (unsigned int)(new_cap - 1);
+		unsigned int h = mech_state_hash(&ms->states[i]) & mask;
+
+		while (nt[h] != 0)
+			h = (h + 1) & mask;
+		nt[h] = i + 1;
+	}
+	free(ms->table);
+	ms->table = nt;
+	ms->table_cap = new_cap;
+	return 1;
+}
+
+/* 新状态入队：返回 1 新增、0 已存在、-1 超过状态上限或分配失败 */
+static int mech_state_add(MechSearch *ms, const MechState *s)
+{
+	unsigned int mask, h;
+
+	if (ms->count >= MECH_MAX_STATES)
+		return -1;
+	if ((ms->count + 1) * 10 >= ms->table_cap * 7) {
+		if (!mech_table_grow(ms))
+			return -1;
+	}
+	mask = (unsigned int)(ms->table_cap - 1);
+	h = mech_state_hash(s) & mask;
+	while (ms->table[h] != 0) {
+		if (memcmp(&ms->states[ms->table[h] - 1], s, sizeof(MechState)) == 0)
+			return 0;
+		h = (h + 1) & mask;
+	}
+	if (ms->count >= ms->cap) {
+		int new_cap = ms->cap == 0 ? 1024 : ms->cap * 2;
+		MechState *ns;
+
+		if (new_cap > MECH_MAX_STATES)
+			new_cap = MECH_MAX_STATES;
+		ns = (MechState *)realloc(ms->states, sizeof(MechState) * (size_t)new_cap);
+		if (ns == NULL)
+			return -1;
+		ms->states = ns;
+		ms->cap = new_cap;
+	}
+	ms->states[ms->count] = *s;
+	ms->table[h] = ms->count + 1;
+	ms->count++;
+	return 1;
+}
+
+static void mech_ctx_init(MechCtx *ctx, const char tiles[MAP_MAX_ROWS][MAP_MAX_COLS],
+	int rows, int cols)
+{
+	int r, c, i;
+
+	ctx->rows = rows;
+	ctx->cols = cols;
+	ctx->orig = tiles;
+	for (i = 0; i < MAP_MAX_ROWS * MAP_MAX_COLS; i++) {
+		ctx->k_idx[i] = -1;
+		ctx->d_idx[i] = -1;
+		ctx->t_idx[i] = -1;
+	}
+	ctx->b_total = 0;
+	ctx->k_total = 0;
+	ctx->d_total = 0;
+	ctx->t_total = 0;
+
+	for (r = 0; r < rows; r++)
+		for (c = 0; c < cols; c++) {
+			int cell = r * cols + c;
+			char ch = tiles[r][c];
+
+			if (ch == TILE_BOULDER) {
+				if (ctx->b_total < MECH_MAX_BOULDERS)
+					ctx->b_orig[ctx->b_total++] = (short)cell;
+			} else if (ch == TILE_KEY) {
+				if (ctx->k_total < MECH_MAX_KEYS) {
+					ctx->k_idx[cell] = (signed char)ctx->k_total;
+					ctx->k_pos[ctx->k_total++] = (short)cell;
+				}
+			} else if (ch == TILE_DOOR) {
+				if (ctx->d_total < MECH_MAX_DOORS) {
+					ctx->d_idx[cell] = (signed char)ctx->d_total;
+					ctx->d_pos[ctx->d_total++] = (short)cell;
+				}
+			} else if (ch == TILE_PORTAL) {
+				if (ctx->t_total < MECH_MAX_PORTALS) {
+					ctx->t_idx[cell] = (signed char)ctx->t_total;
+					ctx->t_pos[ctx->t_total++] = (short)cell;
+				}
+			}
+		}
+}
+
+static int is_reachable_mechanics(const char tiles[MAP_MAX_ROWS][MAP_MAX_COLS],
+	int rows, int cols, int sc, int sr, int ec, int er)
+{
+	static MechCtx ctx;
+	static int ever[MAP_MAX_ROWS * MAP_MAX_COLS];
+	static const int dir_c[4] = { 1, -1, 0, 0 };
+	static const int dir_r[4] = { 0, 0, 1, -1 };
+	MechSearch ms;
+	MechState init;
+	int i, qi, r, c, ok;
+	int total_cells = rows * cols;
+
+	mech_ctx_init(&ctx, tiles, rows, cols);
+	for (i = 0; i < total_cells; i++)
+		ever[i] = 0;
+
+	memset(&init, 0, sizeof(init));
+	for (i = 0; i < MECH_MAX_BOULDERS; i++) {
+		init.boulders[i] = -1;
+		init.broken_x[i] = -1;
+	}
+	for (i = 0; i < ctx.b_total; i++)
+		init.boulders[i] = ctx.b_orig[i];
+	init.player = (short)(sr * cols + sc);
+	ever[sr * cols + sc] = 1;
+
+	memset(&ms, 0, sizeof(ms));
+	ms.table_cap = 1024;
+	ms.table = (int *)calloc((size_t)ms.table_cap, sizeof(int));
+	if (ms.table == NULL)
+		return 0;
+	if (mech_state_add(&ms, &init) < 0) {
+		free(ms.table);
+		free(ms.states);
+		return 0;
+	}
+
+	ok = 1;
+	for (qi = 0; qi < ms.count && ok; qi++) {
+		MechState cur = ms.states[qi];
+		int pr = cur.player / cols;
+		int pc = cur.player % cols;
+		int k;
+
+		/* 四方向行走、开门与推墩 */
+		for (k = 0; k < 4; k++) {
+			int nr = pr + dir_r[k];
+			int nc = pc + dir_c[k];
+			int cell;
+			int bi;
+			char ch;
+			MechState ns;
+
+			if (nc < 0 || nc >= cols || nr < 0 || nr >= rows)
+				continue;
+			cell = nr * cols + nc;
+			ch = tiles[nr][nc];
+			if (ch == TILE_WALL)
+				continue;
+
+			bi = mech_boulder_at(&cur, &ctx, cell);
+			if (bi >= 0) {
+				int br = nr + dir_r[k];
+				int bc = nc + dir_c[k];
+				int res = mech_push_dest(&cur, &ctx, br, bc);
+
+				if (res == 0)
+					continue;
+				ns = cur;
+				if (res == 2) {
+					ns.boulders[bi] = -1;
+					mech_add_broken_x(&ns, br * cols + bc);
+				} else {
+					ns.boulders[bi] = (short)(br * cols + bc);
+				}
+				ns.player = (short)cell;
+				mech_enter_cell(&ns, &ctx, nr, nc, ever);
+				if (mech_state_add(&ms, &ns) < 0)
+					ok = 0;
+				continue;
+			}
+
+			if (ch == TILE_THORN) {
+				if (!mech_x_broken(&cur, cell))
+					continue;
+			}
+			ns = cur;
+			if (ch == TILE_DOOR) {
+				int di = ctx.d_idx[cell];
+
+				if (di >= 0 && !(cur.door_mask & (1u << di))) {
+					if (mech_keys_held(&cur) <= 0)
+						continue;
+					ns.door_mask |= (unsigned char)(1u << di);
+				}
+			}
+			ns.player = (short)cell;
+			mech_enter_cell(&ns, &ctx, nr, nc, ever);
+			if (mech_state_add(&ms, &ns) < 0)
+				ok = 0;
+		}
+
+		/* 持有传送门时向周围 5x5 合法落点传送一次 */
+		if (ok && cur.portals_held > 0) {
+			int dr, dc;
+
+			for (dr = -2; dr <= 2 && ok; dr++)
+				for (dc = -2; dc <= 2 && ok; dc++) {
+					int nr = pr + dr;
+					int nc = pc + dc;
+					int cell;
+					char ch;
+					MechState ns;
+
+					if (dr == 0 && dc == 0)
+						continue;
+					if (nc < 0 || nc >= cols || nr < 0 || nr >= rows)
+						continue;
+					cell = nr * cols + nc;
+					ch = tiles[nr][nc];
+					if (ch == TILE_WALL)
+						continue;
+					if (mech_boulder_at(&cur, &ctx, cell) >= 0)
+						continue;
+					if (ch == TILE_THORN && !mech_x_broken(&cur, cell))
+						continue;
+					if (ch == TILE_DOOR) {
+						int di = ctx.d_idx[cell];
+
+						if (di >= 0 && !(cur.door_mask & (1u << di)))
+							continue;
+					}
+					ns = cur;
+					ns.portals_held--;
+					ns.player = (short)cell;
+					mech_enter_cell(&ns, &ctx, nr, nc, ever);
+					if (mech_state_add(&ms, &ns) < 0)
+						ok = 0;
+				}
+		}
+	}
+
+	if (ok && !ever[er * cols + ec])
+		ok = 0;
+	if (ok) {
+		for (r = 0; r < rows && ok; r++)
+			for (c = 0; c < cols; c++) {
+				char ch = tiles[r][c];
+				int cell = r * cols + c;
+
+				if (ch == TILE_COIN || ch == TILE_PORTAL ||
+					ch == TILE_MAGNET || ch == TILE_LAMP ||
+					ch == TILE_KEY) {
+					if (!ever[cell]) {
+						ok = 0;
+						break;
+					}
+				}
+			}
+	}
+
+	free(ms.table);
+	free(ms.states);
+	return ok;
+}
+
 MapStatus map_load(MapData *map, const char *relative_path, MapType map_type)
 {
 	char path[PATH_MAX_LEN];
@@ -254,6 +701,9 @@ MapStatus map_load(MapData *map, const char *relative_path, MapType map_type)
 	int start_count = 0;
 	int end_count = 0;
 	int coin_count = 0;
+	int boulder_count = 0;
+	int key_count = 0;
+	int door_count = 0;
 	int sc = 0, sr = 0, ec = 0, er = 0;
 	int r, c;
 
@@ -297,6 +747,14 @@ MapStatus map_load(MapData *map, const char *relative_path, MapType map_type)
 				/* 雾灯只能出现在迷雾地图 */
 				if (map_type != MAP_TYPE_FOG)
 					return MAP_ERR_FORMAT;
+			} else if (ch == TILE_BOULDER) {
+				boulder_count++;
+			} else if (ch == TILE_THORN) {
+				/* 荆棘陷阱不设数量上限 */
+			} else if (ch == TILE_KEY) {
+				key_count++;
+			} else if (ch == TILE_DOOR) {
+				door_count++;
 			} else if (ch != TILE_EMPTY && ch != TILE_WALL &&
 				ch != TILE_PORTAL && ch != TILE_MAGNET) {
 				return MAP_ERR_FORMAT;
@@ -308,9 +766,18 @@ MapStatus map_load(MapData *map, const char *relative_path, MapType map_type)
 
 	if (start_count != 1 || end_count != 1)
 		return MAP_ERR_FORMAT;
-
-	if (!is_reachable(tiles, rows, cols, sc, sr, ec, er))
+	if (boulder_count > MECH_MAX_BOULDERS ||
+		key_count > MECH_MAX_KEYS ||
+		door_count > MECH_MAX_DOORS)
 		return MAP_ERR_FORMAT;
+
+	if (boulder_count > 0 || key_count > 0 || door_count > 0) {
+		if (!is_reachable_mechanics(tiles, rows, cols, sc, sr, ec, er))
+			return MAP_ERR_FORMAT;
+	} else {
+		if (!is_reachable(tiles, rows, cols, sc, sr, ec, er))
+			return MAP_ERR_FORMAT;
+	}
 
 	map->cols = cols;
 	map->rows = rows;
@@ -319,6 +786,7 @@ MapStatus map_load(MapData *map, const char *relative_path, MapType map_type)
 	map->end_col = ec;
 	map->end_row = er;
 	map->coin_total = coin_count;
+	map->key_total = key_count;
 	for (r = 0; r < rows; r++)
 		for (c = 0; c < cols; c++) {
 			map->tiles[r][c] = tiles[r][c];
