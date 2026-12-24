@@ -6,7 +6,7 @@
 
 - Windows 平台 2D 网格寻宝游戏「探路者：最短路径」，使用 raylib 5.5 与 w64devkit 工具链构建。
 - 源码为 C 风格 C++11，按模块平铺在 `src/` 与 `include/`（`main` 主循环、`map` 地图与存档、`render` 渲染、`input` 输入与状态推进、`platform` Win32 平台集成、`timebase` raylib 时间基准）。
-- 关卡资源位于 `maps/`（`levels.txt` 与 `levels/levelXX.dat`），字体资源位于 `resources/fonts/`（Ark Pixel 12px `zh_hans` 与 `OFL.txt`），构建时由 CMake 分别同步到 `build/maps/` 与 `build/fonts/`。
+- 关卡资源位于 `maps/`（`levels.txt` 与 `levels/levelXX.dat`），字体资源位于 `resources/fonts/`（Fusion Pixel 12px `zh_hans` 与授权文件），构建时由 CMake 分别同步到 `build/maps/` 与 `build/fonts/`。
 - `build/` 为构建与运行产物目录，不纳入版本控制；运行期存档为可执行文件旁的 `build/save.txt`。
 
 ## 构建与运行
@@ -28,7 +28,7 @@ cmake --build build
 
 - 新增源码放 `src/xxx.cpp`、头文件放 `include/xxx.h`，保持现有平铺模块结构；沿用现有配色宏、辅助函数与中文注释风格。
 - 不要在同时包含 `<raylib.h>` 的编译单元里包含 `<windows.h>`（`Rectangle`、`CloseWindow`、`ShowCursor` 等会冲突）。DPI 感知、IME 禁用、前台判断与无边框全屏切换封装在 `src/platform.cpp`，通过 `include/platform.h` 调用；`platform_now_ms` 由 `src/timebase.cpp` 基于 raylib `GetTime()` 提供；`map.cpp` 使用 raylib `GetApplicationDirectory`、`LoadFileData`/`SaveFileText` 等文件接口，不再引入 `<windows.h>`；窗口图标在 `main.cpp` 中用 `LoadImage` + `SetWindowIcon` 设置（`resources/app_icon.png` 构建时复制到可执行文件旁）。
-- 中文字体使用随项目分发的 Ark Pixel 12px proportional `zh_hans`（OFL 1.1，`resources/fonts/`），`render.cpp` 通过 raylib `LoadFontData` 按当前渲染比例的设备像素字号（`round(逻辑字号 × 缩放系数)`）按需生成字形图集，并将字形灰度按阈值二值化为硬边像素后再 `GenImageFontAtlas` 打包，用 `DrawTextEx`/`MeasureTextEx`/`GetGlyphIndex` 绘制与测量，不再使用 GDI 字形烘焙或抗锯齿柔边。界面与关卡名字符集集中在 `include/font_charset.h`；新增包含新中文字符的文案或关卡名时需同步补充该字符集，否则会显示缺字，并在改动文案后实机确认排版。`wrap_text` 按完整 UTF-8 码点断行。
+- 中文字体使用随项目分发的 Fusion Pixel 12px proportional `zh_hans`（OFL 1.1，`resources/fonts/`），`render.cpp` 通过 raylib `LoadFontData` 按当前渲染比例的设备像素字号（`round(逻辑字号 × 缩放系数)`）按需生成字形图集，并将字形灰度按阈值二值化为硬边像素后再 `GenImageFontAtlas` 打包，用 `DrawTextEx`/`MeasureTextEx`/`GetGlyphIndex` 绘制与测量，不再使用 GDI 字形烘焙或抗锯齿柔边。界面与关卡名字符集集中在 `include/font_charset.h`；新增包含新中文字符的文案或关卡名时需同步补充该字符集并确认字体文件包含该字符，否则会显示缺字，并在改动文案后实机确认排版。`wrap_text` 按完整 UTF-8 码点断行。
 - 绘制原语显式接收 `Color` 与线宽参数，不再维护全局填充/描边/文字颜色状态；`ui_font(height, weight)` 仅管理字号与字重，粗体通过按设备像素缩放的双绘偏移模拟。粗线圆使用 `DrawRing`，椭圆粗线与椭圆弧按起止弧度采样绘制。
 - 输入统一通过 raylib 状态轮询（`IsKeyPressed`、`IsKeyDown`、`GetMousePosition`、`IsMouseButtonPressed/Released`、`GetMouseWheelMove`）转换为 `UiMouseEvent` 与交互，按键边沿直接使用 raylib 帧边沿接口并仅在窗口为前台时生效；保留 `platform_disable_ime` 等输入法处理，避免中文输入法拦截。raylib 默认 Esc 会退出，需保持 `SetExitKey(KEY_NULL)`。
 - 主循环由 raylib `SetTargetFPS(60)` 与 `EndDrawing` 统一控制约 60 帧节拍；`platform_now_ms` 基于 raylib `GetTime()`，动效与过渡按真实时间推进；暂停时需冻结相关计时，恢复时补偿起始时间戳，避免动画跳变。`winmm` 仍链接给 raylib 内部计时接口使用，平台层不再直接依赖 QPC/Sleep 等待。

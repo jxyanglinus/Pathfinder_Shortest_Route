@@ -65,7 +65,7 @@
 | --- | --- | --- |
 | M1 | 已完成 | 移除 `COLORREF/RGB/GetRValue` 体系，统一使用 raylib `Color`、`ColorLerp` 与 `COL_RGB` 常量 |
 | M2 | 已完成 | 移除 `s_fill_color/s_line_color/s_text_color/s_line_width` 与 `gfx_set_*` 全局状态；各绘制函数使用局部样式变量并把 `Color`/线宽显式传入原语；粗线圆改用 `DrawRing`，椭圆粗线与椭圆弧保留采样/分层辅助 |
-| M3 | 已完成 | 随项目分发 Ark Pixel 12px proportional `zh_hans` 字体（OFL 1.1），使用 `LoadFontData` 按需生成字号字形并阈值二值化为硬边像素后 `GenImageFontAtlas` 打包，以 `DrawTextEx`/`MeasureTextEx` 绘制与测量；新增 `font_charset.h` 收集界面与关卡字符；移除 GDI 字形烘焙与 `platform_gdi_*`；修复中文换行按完整 UTF-8 码点处理 |
+| M3 | 已完成 | 随项目分发 Fusion Pixel 12px proportional `zh_hans` 字体（OFL 1.1，覆盖完整界面与关卡字符），使用 `LoadFontData` 按需生成字号字形并阈值二值化为硬边像素后 `GenImageFontAtlas` 打包，以 `DrawTextEx`/`MeasureTextEx` 绘制与测量；新增 `font_charset.h` 收集界面与关卡字符；移除 GDI 字形烘焙与 `platform_gdi_*`；修复中文换行按完整 UTF-8 码点处理 |
 | M4 | 已完成 | 地砖与墙体启动时烘焙为单张 `Texture2D` 图集，开屏背景缓存为 `Texture2D` |
 | M5 | 已完成 | 角色正/背/侧面、眨眼、耳朵、尾巴变体预烘焙为精灵纹理，正常游玩用 `DrawTexturePro` 绘制；传送过场保留逐像素门底裁剪 |
 | M6 | 已完成 | 迷雾主路径改为 GLSL 片元着色器按 4×4 像素块与 Bayer 抖动合成；保留 CPU 路径作为着色器失败兜底 |

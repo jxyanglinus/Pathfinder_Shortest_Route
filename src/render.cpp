@@ -399,7 +399,7 @@ static void gfx_round_box_stroke(int x1, int y1, int x2, int y2, int ew, int eh,
 }
 
 /* ===== 像素风文字：加载随项目分发的中文像素字体，阈值化字形为硬边像素，按需生成字号样式 ===== */
-#define GFX_FONT_REL_PATH "fonts/ark-pixel-12px-zh_hans.ttf"
+#define GFX_FONT_REL_PATH "fonts/fusion-pixel-12px-zh_hans.ttf"
 #define GFX_FONT_MAX_CODEPOINTS 512
 
 typedef struct GfxFontStyle {
