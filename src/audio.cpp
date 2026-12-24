@@ -8,7 +8,7 @@
 
 /* 总线与声部增益：与 dev-details/audio-system-spec.md 保持一致 */
 #define SFX_BUS_GAIN    0.85f
-#define MUSIC_BUS_GAIN  0.45f
+#define MUSIC_BUS_GAIN  0.85f
 #define MUSIC_FADE_MS   500.0f
 #define MUSIC_MENU_DUCK 0.50f
 #define MUSIC_DUCK_RATE 3.2f
