@@ -39,6 +39,9 @@ int play_menu_hit(int mx, int my);
 /* 结算框按钮命中检测，返回 CHOICE_*，未命中或禁用项返回 -1 */
 int dialog_hit_button(const GameState *state, int mx, int my);
 
+/* 失败结算框按钮命中检测，返回 FAIL_CHOICE_*，未命中返回 -1 */
+int fail_dialog_hit_button(int mx, int my);
+
 /* 判断鼠标坐标落在圆环背包哪个槽位上（圆心固定为屏幕中心），未命中返回 -1 */
 int backpack_hit_slot(int mx, int my);
 

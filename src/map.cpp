@@ -362,10 +362,11 @@ LevelListStatus levels_load(LevelInfo *levels, int *count)
 		char line[512];
 		int len = 0;
 		char *s;
-		char *p1, *p2, *p3;
-		char *fid, *fpath, *fname, *ftype;
+		char *p1, *p2, *p3, *p4, *p5;
+		char *fid, *fpath, *fname, *ftype, *flimit, *ftarget;
 		char *endp;
 		long id;
+		long step_limit, target_steps;
 		MapType mtype;
 		int k;
 
@@ -395,21 +396,37 @@ LevelListStatus levels_load(LevelInfo *levels, int *count)
 		}
 		*p2 = '\0';
 		p3 = strchr(p2 + 1, '|');
-		if (p3 != NULL) {
-			*p3 = '\0';
-			if (strchr(p3 + 1, '|') != NULL) {
-				free(buf);
-				return LEVEL_LIST_ERR_FORMAT;
-			}
+		if (p3 == NULL) {
+			free(buf);
+			return LEVEL_LIST_ERR_FORMAT;
+		}
+		*p3 = '\0';
+		p4 = strchr(p3 + 1, '|');
+		if (p4 == NULL) {
+			free(buf);
+			return LEVEL_LIST_ERR_FORMAT;
+		}
+		*p4 = '\0';
+		p5 = strchr(p4 + 1, '|');
+		if (p5 == NULL) {
+			free(buf);
+			return LEVEL_LIST_ERR_FORMAT;
+		}
+		*p5 = '\0';
+		if (strchr(p5 + 1, '|') != NULL) {
+			free(buf);
+			return LEVEL_LIST_ERR_FORMAT;
 		}
 
 		fid = trim_inplace(s);
 		fpath = trim_inplace(p1 + 1);
 		fname = trim_inplace(p2 + 1);
-		ftype = (p3 != NULL) ? trim_inplace(p3 + 1) : NULL;
+		ftype = trim_inplace(p3 + 1);
+		flimit = trim_inplace(p4 + 1);
+		ftarget = trim_inplace(p5 + 1);
 
-		/* 第 4 列地图类型可省略，缺省为普通地图 */
-		if (ftype == NULL || strcmp(ftype, "normal") == 0) {
+		/* 第 4 列地图类型必填：normal 或 fog */
+		if (strcmp(ftype, "normal") == 0) {
 			mtype = MAP_TYPE_NORMAL;
 		} else if (strcmp(ftype, "fog") == 0) {
 			mtype = MAP_TYPE_FOG;
@@ -420,6 +437,18 @@ LevelListStatus levels_load(LevelInfo *levels, int *count)
 
 		id = strtol(fid, &endp, 10);
 		if (endp == fid || *endp != '\0' || id <= 0 || id > 1000000) {
+			free(buf);
+			return LEVEL_LIST_ERR_FORMAT;
+		}
+		step_limit = strtol(flimit, &endp, 10);
+		if (endp == flimit || *endp != '\0' ||
+			step_limit <= 0 || step_limit > 1000000) {
+			free(buf);
+			return LEVEL_LIST_ERR_FORMAT;
+		}
+		target_steps = strtol(ftarget, &endp, 10);
+		if (endp == ftarget || *endp != '\0' ||
+			target_steps <= 0 || target_steps > step_limit) {
 			free(buf);
 			return LEVEL_LIST_ERR_FORMAT;
 		}
@@ -440,10 +469,13 @@ LevelListStatus levels_load(LevelInfo *levels, int *count)
 		snprintf(levels[n].name, sizeof(levels[n].name), "%s", fname);
 		levels[n].name[sizeof(levels[n].name) - 1] = '\0';
 		levels[n].map_type = mtype;
+		levels[n].step_limit = (int)step_limit;
+		levels[n].target_steps = (int)target_steps;
 		levels[n].unlocked = 0;
 		levels[n].cleared = 0;
 		levels[n].best_steps = 0;
 		levels[n].best_coins = 0;
+		levels[n].best_stars = 0;
 		n++;
 	}
 	free(buf);
@@ -485,7 +517,7 @@ void save_load(LevelInfo *levels, int count)
 		int len = 0;
 		const char *p;
 		char *endp;
-		long id, steps, coins;
+		long id, steps, coins, stars;
 
 		while (i < size && buf[i] != '\n') {
 			if (buf[i] != '\r' && len < (int)sizeof(line) - 1)
@@ -496,7 +528,8 @@ void save_load(LevelInfo *levels, int count)
 			i++;
 		line[len] = '\0';
 
-		/* 逐项解析三个整数并拒绝多余内容，避免损坏行被部分采纳 */
+		/* 逐项解析整数并拒绝多余内容，避免损坏行被部分采纳；
+		   第 4 列星级可省略，旧版三列记录按 1 星兼容 */
 		p = line;
 		while (*p == ' ' || *p == '\t')
 			p++;
@@ -516,8 +549,20 @@ void save_load(LevelInfo *levels, int count)
 		p = endp;
 		while (*p == ' ' || *p == '\t')
 			p++;
-		if (*p != '\0')
-			continue;
+		if (*p == '\0') {
+			stars = 1;
+		} else {
+			stars = strtol(p, &endp, 10);
+			if (endp == p)
+				continue;
+			p = endp;
+			while (*p == ' ' || *p == '\t')
+				p++;
+			if (*p != '\0')
+				continue;
+			if (stars < 1 || stars > 3)
+				continue;
+		}
 		if (id <= 0 || steps < 0 || coins < 0 ||
 			steps > 1000000 || coins > 1000000)
 			continue;
@@ -529,11 +574,14 @@ void save_load(LevelInfo *levels, int count)
 				levels[k].cleared = 1;
 				levels[k].best_steps = (int)steps;
 				levels[k].best_coins = (int)coins;
+				levels[k].best_stars = (int)stars;
 			} else {
 				if (steps < levels[k].best_steps)
 					levels[k].best_steps = (int)steps;
 				if (coins > levels[k].best_coins)
 					levels[k].best_coins = (int)coins;
+				if (stars > levels[k].best_stars)
+					levels[k].best_stars = (int)stars;
 			}
 			break;
 		}
@@ -557,8 +605,9 @@ void save_write(const LevelInfo *levels, int count)
 	out[0] = '\0';
 	for (i = 0; i < count; i++) {
 		if (levels[i].cleared) {
-			int written = snprintf(out + used, cap - used, "%d %d %d\n",
-				levels[i].id, levels[i].best_steps, levels[i].best_coins);
+			int written = snprintf(out + used, cap - used, "%d %d %d %d\n",
+				levels[i].id, levels[i].best_steps, levels[i].best_coins,
+				levels[i].best_stars);
 
 			if (written > 0)
 				used += (size_t)written;

@@ -31,6 +31,12 @@
 #define COL_MOSS_MID    COL_RGB(62, 106, 64)
 #define COL_MOSS_LIGHT  COL_RGB(96, 148, 84)
 #define COL_MOSS_GLOW   COL_RGB(150, 224, 138)
+#define COL_VINE_DARK   COL_RGB(22, 42, 30)
+#define COL_VINE_SHADOW COL_RGB(12, 22, 16)
+#define COL_VINE_MID    COL_RGB(44, 86, 50)
+#define COL_VINE_BODY   COL_RGB(32, 62, 42)
+#define COL_VINE_LIGHT  COL_RGB(86, 140, 76)
+#define COL_VINE_HI     COL_RGB(156, 212, 128)
 #define COL_WALL_TOP    COL_RGB(66, 78, 84)
 #define COL_WALL_TOP_HI COL_RGB(98, 114, 120)
 #define COL_WALL_TOP_LO COL_RGB(40, 50, 56)
@@ -2470,6 +2476,202 @@ static void draw_player(const GameState *state)
 	s_portal_clip_mode = 0;
 }
 
+/* ===== 超出步数上限的藤蔓吞噬失败动画：地面裂纹、藤蔓生长缠绕与收拢包裹，全部按 4px 像素块程序化绘制 ===== */
+static double fail_clamp01(double v)
+{
+	if (v < 0.0)
+		return 0.0;
+	if (v > 1.0)
+		return 1.0;
+	return v;
+}
+
+static double fail_smoothstep(double t)
+{
+	t = fail_clamp01(t);
+	return t * t * (3.0 - 2.0 * t);
+}
+
+static void fail_px(double x, double y, Color col)
+{
+	int px = (int)floor(x / 4.0) * 4;
+	int py = (int)floor(y / 4.0) * 4;
+
+	gfx_box_fill(px, py, px + 3, py + 3, col);
+}
+
+static void fail_vine_node(double x, double y, int half, Color outer, Color inner)
+{
+	int px = (int)floor(x / 4.0) * 4;
+	int py = (int)floor(y / 4.0) * 4;
+
+	if (half >= 1) {
+		/* 粗藤：16px 暗边包裹 8px 绿色茎干，轮廓更清晰 */
+		gfx_box_fill(px - 8, py - 8, px + 7, py + 7, outer);
+		gfx_box_fill(px - 4, py - 4, px + 3, py + 3, inner);
+	} else {
+		/* 细藤尖端：8px 暗边包裹 4px 绿色茎干 */
+		gfx_box_fill(px - 4, py - 4, px + 3, py + 3, outer);
+		gfx_box_fill(px, py, px + 3, py + 3, inner);
+	}
+}
+
+static void draw_fail_cracks(double wx, double wy, double elapsed)
+{
+	int i, j;
+	int radial = 10;
+
+	for (i = 0; i < radial; i++) {
+		double ang = (double)i * (2.0 * COIN_PI / radial) + 0.37;
+		int steps = 3 + (i % 3);
+
+		for (j = 1; j <= steps; j++) {
+			double grow_t = (elapsed - (double)j * 26.0) / 170.0;
+			double rx, ry, x, y;
+
+			if (grow_t <= 0.0)
+				continue;
+			grow_t = fail_clamp01(grow_t);
+			rx = (24.0 + (double)j * 11.0) * grow_t;
+			ry = (8.0 + (double)j * 3.0) * grow_t;
+			x = wx + cos(ang) * rx;
+			y = wy + 38.0 + sin(ang) * ry;
+			fail_px(x, y, COL_VINE_SHADOW);
+			if (j == 1)
+				fail_px(x + 2.0, y - 2.0, COL_VINE_DARK);
+		}
+	}
+}
+
+static void draw_fail_cocoon(double wx, double wy, double wrap, double elapsed)
+{
+	double rx = 20.0 + 32.0 * wrap;
+	double ry = 10.0 + 48.0 * wrap;
+	double cy = wy + 20.0 - 26.0 * wrap;
+	int gx, gy;
+
+	(void)elapsed;
+	for (gy = -68; gy <= 68; gy += 4)
+		for (gx = -60; gx <= 60; gx += 4) {
+			double nx = (double)gx / rx;
+			double ny = (double)gy / ry;
+			double d = nx * nx + ny * ny;
+			int band = (gy + 68) / 4 % 4;
+			Color col;
+			int qx, qy;
+
+			if (d > 1.0)
+				continue;
+			if (d > 0.84)
+				col = (band == 0) ? COL_VINE_MID : COL_VINE_DARK;
+			else if (d > 0.55)
+				col = (band <= 1) ? COL_VINE_BODY : COL_VINE_DARK;
+			else
+				col = (band == 0) ? COL_VINE_MID : COL_VINE_SHADOW;
+			qx = (int)floor((wx + (double)gx) / 4.0) * 4;
+			qy = (int)floor((cy + (double)gy) / 4.0) * 4;
+			gfx_box_fill(qx, qy, qx + 3, qy + 3, col);
+		}
+}
+
+static void fail_vine_point(double wx, double wy, int k, double s, double wrap,
+	double *out_x, double *out_y)
+{
+	double base_ang = (double)k * (2.0 * COIN_PI / 6.0) + 0.35;
+	double twist = ((k % 2) == 0 ? 1.0 : -1.0) * (2.7 + (double)(k % 3) * 0.45);
+	double rad0 = 40.0 + (double)(k % 2) * 5.0;
+	double rad = rad0 * (1.0 - 0.42 * s) * (1.0 - 0.32 * wrap);
+	double ang = base_ang + twist * s;
+	double height = 96.0 + (double)(k % 3) * 16.0;
+
+	*out_x = wx + cos(ang) * rad;
+	*out_y = wy + 36.0 - height * s + sin(ang) * rad * 0.20 * (1.0 - s);
+}
+
+static void draw_fail_vines(const GameState *state)
+{
+	unsigned long now = platform_now_ms();
+	double elapsed;
+	double wx, wy;
+	double wrap;
+	int k, s_i, li;
+
+	if (state->phase == PHASE_FAILED) {
+		elapsed = (double)FAIL_ANIM_MS;
+	} else {
+		elapsed = (state->fail_anim_start == 0 || now < state->fail_anim_start)
+			? 0.0 : (double)(now - state->fail_anim_start);
+	}
+	if (elapsed > (double)FAIL_ANIM_MS)
+		elapsed = (double)FAIL_ANIM_MS;
+
+	player_render_center(state, now, &wx, &wy);
+	wrap = fail_smoothstep((elapsed - 820.0) / 560.0);
+
+	draw_fail_cracks(wx, wy, elapsed);
+
+	/* 飞溅尘土：藤蔓破土初期的少量悬浮像素 */
+	if (elapsed < 560.0) {
+		for (k = 0; k < 6; k++) {
+			double ang = (double)k * 1.05 + 0.2;
+			double d = 28.0 + elapsed * 0.09 + (double)(k % 3) * 7.0;
+			double x = wx + cos(ang) * d;
+			double y = wy + 38.0 - fabs(sin(ang)) * (18.0 + elapsed * 0.05) -
+				(double)(k % 2) * 6.0;
+
+			if (((int)(elapsed / 45.0) + k) % 2 == 0)
+				fail_px(x, y, (k % 3 == 0) ? COL_VINE_LIGHT : COL_VINE_MID);
+		}
+	}
+
+	if (wrap > 0.0)
+		draw_fail_cocoon(wx, wy, wrap, elapsed);
+
+	for (k = 0; k < 6; k++) {
+		double delay = (double)k * 55.0;
+		double dur = 520.0 + (double)(k % 2) * 90.0;
+		double grow = fail_clamp01((elapsed - delay) / dur);
+		double ge;
+
+		if (grow <= 0.0)
+			continue;
+		ge = 1.0 - (1.0 - grow) * (1.0 - grow);
+
+		for (s_i = 0; s_i <= 40; s_i++) {
+			double s = ge * (double)s_i / 40.0;
+			double x, y;
+			int half;
+
+			fail_vine_point(wx, wy, k, s, wrap, &x, &y);
+			half = (s < 0.45) ? 1 : 0;
+			fail_vine_node(x, y, half, COL_VINE_DARK, COL_VINE_MID);
+			if ((s_i % 12 == 4) && s > 0.14)
+				fail_px(x - 4.0, y - 4.0, COL_VINE_LIGHT);
+		}
+
+		/* 沿藤蔓在固定节点交替伸出叶片 */
+		for (li = 0; li < 3; li++) {
+			double ls = 0.28 + (double)li * 0.24;
+			double x, y, sgn;
+
+			if (ge <= ls + 0.04)
+				continue;
+			fail_vine_point(wx, wy, k, ls, wrap, &x, &y);
+			sgn = (((k + li) % 2) == 0) ? 1.0 : -1.0;
+			fail_px(x + sgn * 8.0, y - 2.0, COL_VINE_LIGHT);
+			fail_px(x + sgn * 12.0, y - 6.0, COL_VINE_HI);
+		}
+
+		/* 生长中的尖端高亮 */
+		if (ge < 1.0) {
+			double x, y;
+
+			fail_vine_point(wx, wy, k, ge, wrap, &x, &y);
+			fail_px(x, y - 4.0, COL_VINE_HI);
+		}
+	}
+}
+
 /* 统一提示框：A 雾蓝灰底色、圆角与细边框 */
 static void draw_round_box(int left, int top, int right, int bottom, int radius,
 	Color bg, Color border)
@@ -2515,7 +2717,7 @@ static int hud_bubble_width(const char *label, const char *value, int show_coin)
 }
 
 static void draw_hud_bubble(int top, int width, const char *label,
-	const char *value, int show_coin)
+	const char *value, int show_coin, Color value_color)
 {
 	Color st_tcolor = { 255, 255, 255, 255 };
 
@@ -2548,7 +2750,7 @@ static void draw_hud_bubble(int top, int width, const char *label,
 	}
 
 	ui_font(22, FW_BOLD);
-	st_tcolor = COL_TEXT;
+	st_tcolor = value_color;
 	gfx_text_out(x, cy - value_h / 2, value, st_tcolor);
 }
 
@@ -2557,21 +2759,31 @@ static void draw_hud(const GameState *state)
 	char buf[64];
 	int top = HUD_MARGIN_TOP;
 	int w;
+	int limit = 0;
+	Color steps_color = COL_TEXT;
 
-	snprintf(buf, sizeof(buf), "%d", state->steps);
+	if (state->current_level >= 0 && state->current_level < state->level_count)
+		limit = state->levels[state->current_level].step_limit;
+	if (limit > 0) {
+		snprintf(buf, sizeof(buf), "%d / %d", state->steps, limit);
+		if (state->steps >= limit)
+			steps_color = COL_WARN;
+	} else {
+		snprintf(buf, sizeof(buf), "%d", state->steps);
+	}
 	w = hud_bubble_width("步数", buf, 0);
-	draw_hud_bubble(top, w, "步数", buf, 0);
+	draw_hud_bubble(top, w, "步数", buf, 0, steps_color);
 	top += HUD_HEIGHT + HUD_GAP;
 
 	snprintf(buf, sizeof(buf), "%d / %d",
 		state->coins_collected, state->map.coin_total);
 	w = hud_bubble_width("金币收集", buf, 1);
-	draw_hud_bubble(top, w, "金币收集", buf, 1);
+	draw_hud_bubble(top, w, "金币收集", buf, 1, COL_TEXT);
 	top += HUD_HEIGHT + HUD_GAP;
 
 	snprintf(buf, sizeof(buf), "(%d, %d)", state->player_col, state->player_row);
 	w = hud_bubble_width("当前坐标", buf, 0);
-	draw_hud_bubble(top, w, "当前坐标", buf, 0);
+	draw_hud_bubble(top, w, "当前坐标", buf, 0, COL_TEXT);
 }
 
 /* 左上角菜单图标：与右上角 HUD 对齐，点击打开局内菜单 */
@@ -3643,6 +3855,40 @@ static void draw_button(int x, int y, int w, int h, const char *label, int selec
 	}
 }
 
+/* 像素星形图标：9×9 位图按 cell 像素放大，点亮为金色、未点亮为暗灰蓝 */
+static void draw_star_icon(int cx, int cy, int cell, int filled)
+{
+	static const char *const star[9] = {
+		"....H....",
+		"...HHH...",
+		"...XXX...",
+		"HHXXXXXXX",
+		".XXXXXXX.",
+		"..XXXXX..",
+		"..XXXXX..",
+		".XXX.XXX.",
+		".XX...XX."
+	};
+	int ox = cx - 9 * cell / 2;
+	int oy = cy - 9 * cell / 2;
+	int r, c;
+
+	for (r = 0; r < 9; r++)
+		for (c = 0; c < 9; c++) {
+			char ch = star[r][c];
+			Color col;
+
+			if (ch == '.')
+				continue;
+			if (filled)
+				col = (ch == 'H') ? COL_COIN_HI : COL_COIN;
+			else
+				col = (ch == 'H') ? COL_RGB(78, 88, 106) : COL_RGB(54, 62, 78);
+			gfx_box_fill(ox + c * cell, oy + r * cell,
+				ox + c * cell + cell - 1, oy + r * cell + cell - 1, col);
+		}
+}
+
 /* 静态像素画绘制，用于开屏界面装饰主角 */
 static void draw_sprite_static(int x0, int y0, const char *const *sprite, int mirror)
 {
@@ -4650,7 +4896,7 @@ static void draw_level_card(const GameState *state, int index)
 	snprintf(buf, sizeof(buf), "第 %d 关", lv->id);
 	ui_font(17, FW_NORMAL);
 	st_tcolor = lv->unlocked ? COL_TEXT_DIM : COL_RGB(84, 92, 108);
-	text_center(cx, rc.y + 22, buf, st_tcolor);
+	text_center(cx, rc.y + 20, buf, st_tcolor);
 
 	if (!lv->unlocked) {
 		draw_lock_icon(cx, rc.y + 76, COL_RGB(96, 104, 122));
@@ -4660,31 +4906,45 @@ static void draw_level_card(const GameState *state, int index)
 		return;
 	}
 
-	ui_font(26, FW_BOLD);
+	ui_font(24, FW_BOLD);
 	st_tcolor = COL_RGB(8, 12, 18);
-	text_center(cx + 2, rc.y + 54, lv->name, st_tcolor);
+	text_center(cx + 2, rc.y + 46, lv->name, st_tcolor);
 	st_tcolor = COL_TITLE;
-	text_center(cx, rc.y + 52, lv->name, st_tcolor);
+	text_center(cx, rc.y + 44, lv->name, st_tcolor);
 
 	if (lv->cleared) {
-		ui_font(18, FW_BOLD);
-		st_tcolor = COL_END;
-		text_center(cx, rc.y + 88, "已通关", st_tcolor);
+		int stars = lv->best_stars;
+		int si;
 
-		ui_font(19, FW_NORMAL);
-		st_tcolor = COL_TEXT;
-		snprintf(buf, sizeof(buf), "最佳步数：%d", lv->best_steps);
-		text_center(cx, rc.y + 112, buf, st_tcolor);
-		snprintf(buf, sizeof(buf), "最佳金币：%d", lv->best_coins);
-		text_center(cx, rc.y + 137, buf, st_tcolor);
-	} else {
-		ui_font(20, FW_NORMAL);
-		st_tcolor = COL_ACCENT;
-		text_center(cx, rc.y + 96, "可进入", st_tcolor);
+		if (stars < 1)
+			stars = 1;
+		if (stars > 3)
+			stars = 3;
+		for (si = 0; si < 3; si++)
+			draw_star_icon(cx + (si - 1) * 28, rc.y + 86, 2, si < stars);
 
 		ui_font(17, FW_NORMAL);
 		st_tcolor = COL_TEXT_DIM;
-		text_center(cx, rc.y + 131, "按 Enter 或点击进入", st_tcolor);
+		snprintf(buf, sizeof(buf), "限步 %d · 目标 %d",
+			lv->step_limit, lv->target_steps);
+		text_center(cx, rc.y + 102, buf, st_tcolor);
+
+		ui_font(17, FW_NORMAL);
+		st_tcolor = COL_TEXT;
+		snprintf(buf, sizeof(buf), "最佳 %d 步 · %d 金币",
+			lv->best_steps, lv->best_coins);
+		text_center(cx, rc.y + 130, buf, st_tcolor);
+	} else {
+		ui_font(20, FW_NORMAL);
+		st_tcolor = COL_ACCENT;
+		text_center(cx, rc.y + 86, "可进入", st_tcolor);
+
+		ui_font(17, FW_NORMAL);
+		st_tcolor = COL_TEXT_DIM;
+		snprintf(buf, sizeof(buf), "限步 %d · 目标 %d",
+			lv->step_limit, lv->target_steps);
+		text_center(cx, rc.y + 114, buf, st_tcolor);
+		text_center(cx, rc.y + 140, "按 Enter 或点击进入", st_tcolor);
 	}
 }
 
@@ -4861,7 +5121,7 @@ static void dialog_layout(DialogLayout *dl)
 	int i;
 
 	dl->w = 620;
-	dl->h = 360;
+	dl->h = 404;
 	dl->left = cx - dl->w / 2;
 	dl->top = cy - dl->h / 2;
 	dl->btn_w = 250;
@@ -4869,7 +5129,7 @@ static void dialog_layout(DialogLayout *dl)
 	for (i = 0; i < CHOICE_COUNT; i++) {
 		dl->btn_x[i] = dl->left + (dl->w - (dl->btn_w * 2 + gap_x)) / 2 +
 			(i % 2) * (dl->btn_w + gap_x);
-		dl->btn_y[i] = dl->top + 198 + (i / 2) * (dl->btn_h + gap_y);
+		dl->btn_y[i] = dl->top + 228 + (i / 2) * (dl->btn_h + gap_y);
 	}
 }
 
@@ -4927,15 +5187,34 @@ static void draw_cleared(const GameState *state)
 	text_center(cx, dl.top + 34, "恭喜你到达终点！", st_tcolor);
 
 	if (state->current_level >= 0 && state->current_level < state->level_count) {
-		snprintf(buf, sizeof(buf), "第 %d 关 · %s",
-			state->levels[state->current_level].id,
-			state->levels[state->current_level].name);
+		const LevelInfo *lv = &state->levels[state->current_level];
+
+		snprintf(buf, sizeof(buf), "第 %d 关 · %s", lv->id, lv->name);
 		ui_font(22, FW_NORMAL);
 		st_tcolor = COL_ACCENT;
-		text_center(cx, dl.top + 94, buf, st_tcolor);
+		text_center(cx, dl.top + 92, buf, st_tcolor);
+
+		if (lv->step_limit > 0)
+			snprintf(buf, sizeof(buf), "步数：%d / %d", state->steps, lv->step_limit);
+		else
+			snprintf(buf, sizeof(buf), "步数：%d", state->steps);
+	} else {
+		snprintf(buf, sizeof(buf), "步数：%d", state->steps);
 	}
 
-	snprintf(buf, sizeof(buf), "步数：%d", state->steps);
+	/* 本局三星评级：金色点亮当前获得星数，其余保持暗色轮廓 */
+	{
+		int stars = state->run_stars;
+		int si;
+
+		if (stars < 1)
+			stars = 1;
+		if (stars > 3)
+			stars = 3;
+		for (si = 0; si < 3; si++)
+			draw_star_icon(cx + (si - 1) * 44, dl.top + 142, 3, si < stars);
+	}
+
 	snprintf(buf2, sizeof(buf2), "金币：%d / %d",
 		state->coins_collected, state->map.coin_total);
 	ui_font(24, FW_NORMAL);
@@ -4943,12 +5222,119 @@ static void draw_cleared(const GameState *state)
 	w1 = gfx_text_width(buf);
 	w2 = gfx_text_width(buf2);
 	x = cx - (w1 + text_gap + w2) / 2;
-	gfx_text_out(x, dl.top + 134, buf, st_tcolor);
-	gfx_text_out(x + w1 + text_gap, dl.top + 134, buf2, st_tcolor);
+	gfx_text_out(x, dl.top + 174, buf, st_tcolor);
+	gfx_text_out(x + w1 + text_gap, dl.top + 174, buf2, st_tcolor);
 
 	for (i = 0; i < CHOICE_COUNT; i++)
 		draw_button(dl.btn_x[i], dl.btn_y[i], dl.btn_w, dl.btn_h, labels[i],
 			state->choice == i, dialog_choice_enabled(state, i));
+}
+
+/* 失败结算框布局：单行三按钮，绘制与鼠标命中检测共用 */
+typedef struct {
+	int left;
+	int top;
+	int w;
+	int h;
+	int btn_x[FAIL_CHOICE_COUNT];
+	int btn_y;
+	int btn_w;
+	int btn_h;
+} FailLayout;
+
+static void fail_dialog_layout(FailLayout *fl)
+{
+	int cx = WIN_W / 2;
+	int cy = WIN_H / 2;
+	int gap_x = 16;
+	int i;
+	int total;
+
+	fl->w = 680;
+	fl->h = 344;
+	fl->left = cx - fl->w / 2;
+	fl->top = cy - fl->h / 2;
+	fl->btn_w = 196;
+	fl->btn_h = 56;
+	fl->btn_y = fl->top + 244;
+	total = FAIL_CHOICE_COUNT * fl->btn_w + (FAIL_CHOICE_COUNT - 1) * gap_x;
+	for (i = 0; i < FAIL_CHOICE_COUNT; i++)
+		fl->btn_x[i] = fl->left + (fl->w - total) / 2 + i * (fl->btn_w + gap_x);
+}
+
+int fail_dialog_hit_button(int mx, int my)
+{
+	FailLayout fl;
+	int i;
+
+	fail_dialog_layout(&fl);
+	for (i = 0; i < FAIL_CHOICE_COUNT; i++) {
+		if (mx >= fl.btn_x[i] && mx <= fl.btn_x[i] + fl.btn_w &&
+			my >= fl.btn_y && my <= fl.btn_y + fl.btn_h)
+			return i;
+	}
+	return -1;
+}
+
+static void draw_failed(const GameState *state)
+{
+	Color st_tcolor = { 255, 255, 255, 255 };
+
+	static const char *const labels[FAIL_CHOICE_COUNT] = {
+		"重新开始本关", "返回关卡选择", "退出游戏"
+	};
+	char buf[64];
+	char buf2[64];
+	int x;
+	int w1, w2;
+	int text_gap = 44;
+	int cx = WIN_W / 2;
+	int i;
+	FailLayout fl;
+
+	fail_dialog_layout(&fl);
+
+	dim_screen(0, 0, WIN_W, WIN_H);
+
+	px_panel(fl.left, fl.top, fl.w, fl.h, COL_UI_BG, COL_UI_BORDER,
+		COL_WARN, COL_UI_HI, 1);
+
+	ui_font(34, FW_BOLD);
+	st_tcolor = COL_RGB(8, 12, 18);
+	text_center(cx + 2, fl.top + 40, "挑战失败", st_tcolor);
+	st_tcolor = COL_WARN;
+	text_center(cx, fl.top + 38, "挑战失败", st_tcolor);
+
+	if (state->current_level >= 0 && state->current_level < state->level_count) {
+		const LevelInfo *lv = &state->levels[state->current_level];
+
+		snprintf(buf, sizeof(buf), "第 %d 关 · %s", lv->id, lv->name);
+		ui_font(22, FW_NORMAL);
+		st_tcolor = COL_ACCENT;
+		text_center(cx, fl.top + 94, buf, st_tcolor);
+
+		snprintf(buf, sizeof(buf), "步数：%d / %d", state->steps, lv->step_limit);
+	} else {
+		snprintf(buf, sizeof(buf), "步数：%d", state->steps);
+	}
+
+	ui_font(20, FW_NORMAL);
+	st_tcolor = COL_TEXT_DIM;
+	text_center(cx, fl.top + 136, "步数已达上限，无法继续前进", st_tcolor);
+
+	snprintf(buf2, sizeof(buf2), "金币：%d / %d",
+		state->coins_collected, state->map.coin_total);
+	ui_font(24, FW_NORMAL);
+	st_tcolor = COL_TEXT;
+	w1 = gfx_text_width(buf);
+	w2 = gfx_text_width(buf2);
+	x = cx - (w1 + text_gap + w2) / 2;
+	gfx_text_out(x, fl.top + 172, buf, st_tcolor);
+	gfx_text_out(x + w1 + text_gap, fl.top + 172, buf2, st_tcolor);
+
+	for (i = 0; i < FAIL_CHOICE_COUNT; i++)
+		draw_button(fl.btn_x[i], fl.btn_y, fl.btn_w, fl.btn_h, labels[i],
+			state->choice == i, 1);
 }
 
 static void draw_fatal(const GameState *state)
@@ -5006,6 +5392,8 @@ static void draw_gameplay_base(const GameState *state, int portal_active)
 	draw_magnet_coins(state);
 	if (!portal_active)
 		draw_player(state);
+	if (state->phase == PHASE_FAILING || state->phase == PHASE_FAILED)
+		draw_fail_vines(state);
 	EndMode2D();
 	BeginMode2D(gfx_viewport_camera());
 	if (state->phase == PHASE_PLAYING && !portal_active) {
@@ -5052,6 +5440,8 @@ static void draw_gameplay_overlays(const GameState *state, int portal_active)
 
 	if (state->phase == PHASE_CLEARED)
 		draw_cleared(state);
+	else if (state->phase == PHASE_FAILED)
+		draw_failed(state);
 	else if (state->phase == PHASE_PAUSED)
 		draw_pause_menu(state);
 }

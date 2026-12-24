@@ -52,6 +52,9 @@
 #define PORTAL_GROUND_RY 24.0
 #define PORTAL_GROUND_Y_OFFSET 26
 
+/* 超出步数上限后的藤蔓吞噬失败动画时长 */
+#define FAIL_ANIM_MS 1500
+
 /* 地图文件中的网格字符 */
 #define TILE_EMPTY  '0'
 #define TILE_WALL   '1'
@@ -107,11 +110,26 @@ typedef struct {
 	char name[64];
 	char map_path[128];
 	MapType map_type;
+	int step_limit;
+	int target_steps;
 	int unlocked;
 	int cleared;
 	int best_steps;
 	int best_coins;
+	int best_stars;
 } LevelInfo;
+
+/* 单局星级：通关 1 星，金币全收 +1 星，金币全收且步数不超过目标步数再 +1 星 */
+static int level_stars_for(int steps, int coins, int total_coins, int target_steps)
+{
+	int stars = 1;
+
+	if (coins >= total_coins)
+		stars++;
+	if (coins >= total_coins && steps <= target_steps)
+		stars++;
+	return stars;
+}
 
 /* 按通关记录刷新解锁状态：第 1 关始终解锁，其余关卡需上一关已通关 */
 static void levels_refresh_unlocks(LevelInfo *levels, int count)
@@ -150,6 +168,8 @@ typedef enum {
 	PHASE_PLAYING = 0,
 	PHASE_PAUSED,
 	PHASE_CLEARED,
+	PHASE_FAILING,
+	PHASE_FAILED,
 	PHASE_FATAL
 } GamePhase;
 
@@ -159,6 +179,12 @@ typedef enum {
 #define CHOICE_LEVEL_SELECT 2
 #define CHOICE_EXIT         3
 #define CHOICE_COUNT        4
+
+/* 失败结算框选项 */
+#define FAIL_CHOICE_RESTART      0
+#define FAIL_CHOICE_LEVEL_SELECT 1
+#define FAIL_CHOICE_EXIT         2
+#define FAIL_CHOICE_COUNT        3
 
 /* 局内菜单选项 */
 #define PAUSE_RESUME       0
@@ -238,6 +264,8 @@ typedef struct {
 	int coins_collected;
 	GamePhase phase;
 	int choice;
+	int run_stars;
+	unsigned long fail_anim_start;
 	int quit;
 	int backpack[BACKPACK_SLOTS];
 	int magnet_uses;

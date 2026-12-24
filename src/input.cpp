@@ -145,6 +145,8 @@ void game_reset(GameState *state)
 	state->steps = 0;
 	state->coins_collected = 0;
 	state->choice = CHOICE_RESTART;
+	state->run_stars = 0;
+	state->fail_anim_start = 0;
 	state->phase = PHASE_PLAYING;
 
 	for (i = 0; i < BACKPACK_SLOTS; i++)
@@ -327,6 +329,7 @@ static void on_level_cleared(GameState *state)
 {
 	LevelInfo *lv;
 	int next_exists;
+	int stars;
 
 	state->phase = PHASE_CLEARED;
 	state->backpack_open = 0;
@@ -337,24 +340,78 @@ static void on_level_cleared(GameState *state)
 	clear_portal_anim(state);
 	reset_pointer_state();
 
+	stars = 1;
 	if (state->current_level >= 0 && state->current_level < state->level_count) {
 		lv = &state->levels[state->current_level];
+		stars = level_stars_for(state->steps, state->coins_collected,
+			state->map.coin_total, lv->target_steps);
+		state->run_stars = stars;
 		if (!lv->cleared) {
 			lv->cleared = 1;
 			lv->best_steps = state->steps;
 			lv->best_coins = state->coins_collected;
+			lv->best_stars = stars;
 		} else {
 			if (state->steps < lv->best_steps)
 				lv->best_steps = state->steps;
 			if (state->coins_collected > lv->best_coins)
 				lv->best_coins = state->coins_collected;
+			if (stars > lv->best_stars)
+				lv->best_stars = stars;
 		}
 		levels_refresh_unlocks(state->levels, state->level_count);
 		save_write(state->levels, state->level_count);
+	} else {
+		state->run_stars = stars;
 	}
 
 	next_exists = state->current_level + 1 < state->level_count;
 	state->choice = next_exists ? CHOICE_NEXT : CHOICE_RESTART;
+}
+
+/* 超出步数上限：锁定交互并播放藤蔓吞噬动画，结束后进入失败结算 */
+static void start_level_failed(GameState *state)
+{
+	unsigned long now = platform_now_ms();
+
+	state->phase = PHASE_FAILING;
+	state->fail_anim_start = now;
+	state->backpack_open = 0;
+	state->selected_slot = -1;
+	state->portal_targeting = 0;
+	state->portal_pending_slot = -1;
+	state->portal_hover_col = -1;
+	state->portal_hover_row = -1;
+	state->play_menu_hover = 0;
+	state->move_active = 0;
+	state->move_start = 0;
+	state->move_anim_start = 0;
+	state->gray_trans = GRAY_TRANS_NONE;
+	state->gray_trans_start = 0;
+	state->gray_trans_from = 0.0;
+	clear_ring_anim(state);
+	clear_portal_anim(state);
+	state->cam_x = state->player_col * CELL_SIZE + CELL_SIZE / 2.0;
+	state->cam_y = state->player_row * CELL_SIZE + CELL_SIZE / 2.0;
+	state->cam_tick = now;
+	reset_pointer_state();
+	s_tab_locked = 0;
+}
+
+static void finish_fail_anim(GameState *state)
+{
+	state->phase = PHASE_FAILED;
+	state->choice = FAIL_CHOICE_RESTART;
+}
+
+static int over_step_limit(const GameState *state)
+{
+	const LevelInfo *lv;
+
+	if (state->current_level < 0 || state->current_level >= state->level_count)
+		return 0;
+	lv = &state->levels[state->current_level];
+	return lv->step_limit > 0 && state->steps >= lv->step_limit;
 }
 
 static int find_empty_slot(const GameState *state)
@@ -393,6 +450,8 @@ static void try_move(GameState *state, int dc, int dr)
 	unsigned long now;
 	double from_x, from_y;
 
+	if (state->phase != PHASE_PLAYING)
+		return;
 	if (nc < 0 || nc >= state->map.cols || nr < 0 || nr >= state->map.rows)
 		return;
 
@@ -412,6 +471,12 @@ static void try_move(GameState *state, int dc, int dr)
 			state->cam_tick = now;
 			return;
 		}
+	}
+
+	/* 步数已达上限时，再走一步有效移动即判定失败，不再移动角色 */
+	if (over_step_limit(state)) {
+		start_level_failed(state);
+		return;
 	}
 
 	state->player_col = nc;
@@ -571,6 +636,8 @@ static void try_pickup(GameState *state)
 	int item = tile_to_item(state->map.tiles[state->player_row][state->player_col]);
 	int slot;
 
+	if (state->phase != PHASE_PLAYING)
+		return;
 	if (item == ITEM_NONE)
 		return;
 
@@ -732,6 +799,12 @@ static void do_portal(GameState *state, int c, int r)
 {
 	unsigned long now = platform_now_ms();
 
+	/* 传送落点计 1 步，步数已达上限时同样视为再走一步而失败 */
+	if (over_step_limit(state)) {
+		start_level_failed(state);
+		return;
+	}
+
 	/* 确认落点后进入传送过场：蓝色入口在起点、红色出口在终点同时展开 */
 	state->portal_src_col = state->player_col;
 	state->portal_src_row = state->player_row;
@@ -891,6 +964,23 @@ static void confirm_cleared_choice(GameState *state)
 		go_level_select(state, 1);
 		break;
 	case CHOICE_EXIT:
+		state->quit = 1;
+		break;
+	default:
+		break;
+	}
+}
+
+static void confirm_failed_choice(GameState *state)
+{
+	switch (state->choice) {
+	case FAIL_CHOICE_RESTART:
+		game_reset(state);
+		break;
+	case FAIL_CHOICE_LEVEL_SELECT:
+		go_level_select(state, 1);
+		break;
+	case FAIL_CHOICE_EXIT:
 		state->quit = 1;
 		break;
 	default:
@@ -1101,6 +1191,36 @@ static void handle_mouse(GameState *state, const UiMouseEvent *msg)
 		if (s_mouse_pressed >= 0 && hit == s_mouse_pressed) {
 			state->choice = hit;
 			confirm_cleared_choice(state);
+		}
+		s_mouse_pressed = -1;
+	}
+}
+
+/* 失败结算框的鼠标交互：悬停即选中，左键按下并在同一按钮上抬起时触发 */
+static void handle_failed_mouse(GameState *state, const UiMouseEvent *msg)
+{
+	int hit;
+
+	if (state->phase != PHASE_FAILED) {
+		s_mouse_pressed = -1;
+		return;
+	}
+	if (msg->type != UI_MOUSE_MOVE && msg->type != UI_MOUSE_LBUTTON_DOWN &&
+		msg->type != UI_MOUSE_LBUTTON_UP)
+		return;
+
+	hit = fail_dialog_hit_button(msg->x, msg->y);
+	if (msg->type == UI_MOUSE_MOVE) {
+		if (hit >= 0)
+			state->choice = hit;
+	} else if (msg->type == UI_MOUSE_LBUTTON_DOWN) {
+		s_mouse_pressed = hit;
+		if (hit >= 0)
+			state->choice = hit;
+	} else {
+		if (s_mouse_pressed >= 0 && hit == s_mouse_pressed) {
+			state->choice = hit;
+			confirm_failed_choice(state);
 		}
 		s_mouse_pressed = -1;
 	}
@@ -1348,6 +1468,26 @@ static void handle_cleared_keys(GameState *state, int foreground)
 		confirm_cleared_choice(state);
 }
 
+static void handle_failed_keys(GameState *state, int foreground)
+{
+	int left = poll_key_edge('A', foreground) | poll_key_edge(KEY_LEFT, foreground);
+	int right = poll_key_edge('D', foreground) | poll_key_edge(KEY_RIGHT, foreground);
+	int enter = poll_key_edge(KEY_ENTER, foreground);
+	int cur = state->choice;
+
+	/* 失败结算框不响应 Esc 关闭，仅轮询以保持按键状态同步 */
+	(void)poll_key_edge(KEY_ESCAPE, foreground);
+
+	if (cur < 0 || cur >= FAIL_CHOICE_COUNT)
+		cur = FAIL_CHOICE_RESTART;
+	if (left && cur > 0)
+		state->choice = cur - 1;
+	else if (right && cur < FAIL_CHOICE_COUNT - 1)
+		state->choice = cur + 1;
+	if (enter)
+		confirm_failed_choice(state);
+}
+
 /* 推进待机与环境动效的视觉时钟：局内菜单暂停期间不累加，恢复后从冻结相位继续 */
 static void update_visual_clock(GameState *state, unsigned long now)
 {
@@ -1368,6 +1508,8 @@ static void dispatch_mouse_event(GameState *state, const UiMouseEvent *ev)
 		handle_select_mouse(state, ev);
 	else if (state->phase == PHASE_CLEARED)
 		handle_mouse(state, ev);
+	else if (state->phase == PHASE_FAILED)
+		handle_failed_mouse(state, ev);
 	else if (state->phase == PHASE_PAUSED)
 		handle_pause_mouse(state, ev);
 	else if (state->phase == PHASE_PLAYING)
@@ -1392,6 +1534,10 @@ void input_handle(GameState *state)
 				update_portal_anim(state, now);
 			else
 				update_movement(state, now);
+		} else if (state->phase == PHASE_FAILING) {
+			if (now >= state->fail_anim_start &&
+				now - state->fail_anim_start >= (unsigned long)FAIL_ANIM_MS)
+				finish_fail_anim(state);
 		}
 	}
 
@@ -1436,7 +1582,8 @@ void input_handle(GameState *state)
 	}
 
 	if (state->screen == SCREEN_GAME &&
-		state->phase != PHASE_CLEARED && state->phase != PHASE_PAUSED)
+		state->phase != PHASE_CLEARED && state->phase != PHASE_PAUSED &&
+		state->phase != PHASE_FAILED)
 		s_mouse_pressed = -1;
 
 	foreground = platform_is_foreground(GetWindowHandle());
@@ -1568,6 +1715,8 @@ void input_handle(GameState *state)
 		}
 	} else if (state->phase == PHASE_CLEARED) {
 		handle_cleared_keys(state, foreground);
+	} else if (state->phase == PHASE_FAILED) {
+		handle_failed_keys(state, foreground);
 	} else if (state->phase == PHASE_PAUSED) {
 		handle_pause_keys(state, foreground);
 	} else if (state->phase == PHASE_FATAL) {
