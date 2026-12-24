@@ -835,72 +835,147 @@ static void draw_coin(int cx, int cy, int radius)
 	gfx_text_out(cx - gfx_text_width("$") / 2, cy - gfx_text_height("$") / 2, "$", st_tcolor);
 }
 
-/* 遗迹石钥像素图标：灰白石质圆环柄、钥身与阶梯钥齿，中心嵌金色符文微光；glow 0..1 控制微光亮度 */
+/* 遗迹石钥像素图标：放大的镂空石质圆环柄内嵌金色菱形符文，钥身带高光与肩领、右侧两枚阶梯钥齿；
+   glow 0..1 控制符文亮度，同一套比例兼顾地图大图标与 HUD 小图标 */
 static void draw_key_icon(int cx, int cy, int r, double glow)
 {
 	Color st_fill = { 0, 0, 0, 255 };
-	Color st_line = { 0, 0, 0, 255 };
-	int st_width = 1;
-	int ring_r = r * 2 / 5;
-	int ring_cy = cy - r * 3 / 5;
-	int shaft_w = r / 4;
-	int tooth_h = r / 6;
-	int base_y = ring_cy + ring_r;
-	int hi_w;
+	int ring_r = (r * 11 + 10) / 20;
+	int ring_cy = cy - r / 3;
+	int hole_r = ring_r * 3 / 5;
+	int rune_r = ring_r * 2 / 5;
+	int shaft_half = r / 5;
+	int shaft_top, shaft_bottom, xL, xR, hi_w, shadow_w;
+	int tooth_h, tooth_gap, tooth_short, tooth_long, tooth_y1, tooth_y2;
+	int collar_pad, collar_h, collar_y;
+	int hx, hy, hw, hh, bx, by, bw, bh;
+	Color rune, rune_hi;
 
-	if (shaft_w < 2)
-		shaft_w = 2;
-	if (tooth_h < 1)
-		tooth_h = 1;
-	hi_w = shaft_w / 3;
+	if (ring_r < 4)
+		ring_r = 4;
+	if (hole_r < 2)
+		hole_r = 2;
+	if (rune_r < 2)
+		rune_r = 2;
+	if (shaft_half < 1)
+		shaft_half = 1;
+	shaft_top = ring_cy + ring_r / 2;
+	shaft_bottom = cy + r - 1;
+	xL = cx - shaft_half;
+	xR = cx + shaft_half;
+	hi_w = (shaft_half * 2 + 1) / 4;
 	if (hi_w < 1)
 		hi_w = 1;
+	shadow_w = hi_w / 2;
+	if (shadow_w < 1)
+		shadow_w = 1;
 
-	/* 圆环柄：外圈暗边与内圈石质，环心透出背景 */
-	st_width = gfx_line_width(r / 3 + 1);
-	st_line = COL_KEY_EDGE;
-	gfx_disc_stroke(cx, ring_cy, ring_r, st_width, st_line);
-	st_width = gfx_line_width(r / 3);
-	st_line = COL_KEY_STONE;
-	gfx_disc_stroke(cx, ring_cy, ring_r, st_width, st_line);
-	st_width = gfx_line_width(r / 8 + 1);
-	st_line = COL_KEY_HI;
-	gfx_disc_stroke(cx - r / 16, ring_cy - r / 16, ring_r, st_width, st_line);
-
-	/* 钥身：暗边包裹石质长条并带左侧高光 */
+	/* 钥身：暗边包裹石质长条，左侧高光、右侧暗面 */
 	st_fill = COL_KEY_EDGE;
-	gfx_box_fill(cx - shaft_w / 2 - 1, base_y - 1, cx + shaft_w / 2 + 1, cy + r, st_fill);
+	gfx_box_fill(xL - 1, shaft_top, xR + 1, shaft_bottom + 1, st_fill);
 	st_fill = COL_KEY_STONE;
-	gfx_box_fill(cx - shaft_w / 2, base_y, cx + shaft_w / 2, cy + r - 1, st_fill);
+	gfx_box_fill(xL, shaft_top, xR, shaft_bottom, st_fill);
 	st_fill = COL_KEY_HI;
-	gfx_box_fill(cx - shaft_w / 2, base_y, cx - shaft_w / 2 + hi_w - 1, cy + r - 1, st_fill);
+	gfx_box_fill(xL, shaft_top, xL + hi_w - 1, shaft_bottom - 1, st_fill);
+	if (shaft_half >= 2) {
+		st_fill = COL_KEY_LO;
+		gfx_box_fill(xR - shadow_w + 1, shaft_top, xR, shaft_bottom - 1, st_fill);
+	}
 
-	/* 钥齿：右侧两枚阶梯齿 */
+	/* 钥齿：右侧两枚阶梯齿，上短下长，与钥身石质连通 */
+	tooth_h = r / 8;
+	if (tooth_h < 2)
+		tooth_h = 2;
+	tooth_gap = r / 6;
+	if (tooth_gap < 2)
+		tooth_gap = 2;
+	tooth_short = r / 3;
+	tooth_long = r / 2;
+	tooth_y1 = cy + r / 3;
+	tooth_y2 = tooth_y1 + tooth_h + tooth_gap;
+	for (int i = 0; i < 2; i++) {
+		int len = (i == 0) ? tooth_short : tooth_long;
+		int y0 = (i == 0) ? tooth_y1 : tooth_y2;
+		int y1 = y0 + tooth_h - 1;
+
+		st_fill = COL_KEY_EDGE;
+		gfx_box_fill(xR + 1, y0 - 1, xR + len + 1, y1 + 1, st_fill);
+		st_fill = COL_KEY_STONE;
+		gfx_box_fill(xR + 1, y0, xR + len, y1, st_fill);
+	}
+
+	/* 肩领：圆环柄与钥身交界的加宽石质横档 */
+	collar_pad = r / 8;
+	if (collar_pad < 2)
+		collar_pad = 2;
+	collar_h = r / 10;
+	if (collar_h < 2)
+		collar_h = 2;
+	collar_y = ring_cy + ring_r + 1;
 	st_fill = COL_KEY_EDGE;
-	gfx_box_fill(cx + shaft_w / 2, cy + r / 4 - 1, cx + r * 3 / 5 + 1,
-		cy + r / 4 + tooth_h + 1, st_fill);
-	gfx_box_fill(cx + shaft_w / 2, cy + r * 3 / 5 - 1, cx + r * 3 / 5 + 1,
-		cy + r * 3 / 5 + tooth_h + 1, st_fill);
+	gfx_box_fill(xL - collar_pad - 1, collar_y - 1, xR + collar_pad + 1,
+		collar_y + collar_h, st_fill);
 	st_fill = COL_KEY_STONE;
-	gfx_box_fill(cx + shaft_w / 2 + 1, cy + r / 4, cx + r * 3 / 5,
-		cy + r / 4 + tooth_h, st_fill);
-	gfx_box_fill(cx + shaft_w / 2 + 1, cy + r * 3 / 5, cx + r * 3 / 5,
-		cy + r * 3 / 5 + tooth_h, st_fill);
+	gfx_box_fill(xL - collar_pad, collar_y, xR + collar_pad,
+		collar_y + collar_h - 1, st_fill);
+	st_fill = COL_KEY_HI;
+	gfx_box_fill(xL - collar_pad, collar_y, xL - collar_pad + collar_pad / 2,
+		collar_y, st_fill);
 	st_fill = COL_KEY_LO;
-	gfx_box_fill(cx + r * 2 / 5, cy + r * 3 / 5 + tooth_h, cx + r * 3 / 5,
-		cy + r * 3 / 5 + tooth_h, st_fill);
+	gfx_box_fill(xR + collar_pad - collar_pad / 2, collar_y + collar_h - 1,
+		xR + collar_pad, collar_y + collar_h - 1, st_fill);
 
-	/* 金色符文微光 */
-	{
-		Color rune = mix_color(COL_KEY_RUNE, COL_RGB(255, 246, 200), 0.25 + 0.6 * glow);
-		int rp = (r >= 16) ? 2 : 1;
+	/* 圆环柄：外圈暗边、石质环体与左上/右下明暗块，环心镂空嵌符文 */
+	st_fill = COL_KEY_EDGE;
+	gfx_disc_fill(cx, ring_cy, ring_r + 2, st_fill);
+	st_fill = COL_KEY_STONE;
+	gfx_disc_fill(cx, ring_cy, ring_r, st_fill);
 
+	hx = cx - ring_r * 3 / 5;
+	hy = ring_cy - ring_r * 3 / 5;
+	hw = ring_r / 3;
+	if (hw < 2)
+		hw = 2;
+	hh = ring_r / 4;
+	if (hh < 2)
+		hh = 2;
+	st_fill = COL_KEY_HI;
+	gfx_box_fill(hx, hy, hx + hw - 1, hy + hh - 1, st_fill);
+
+	bx = cx + ring_r * 2 / 5;
+	by = ring_cy + ring_r * 2 / 5;
+	bw = hw;
+	bh = hh;
+	st_fill = COL_KEY_LO;
+	gfx_box_fill(bx, by, bx + bw - 1, by + bh - 1, st_fill);
+
+	st_fill = COL_KEY_EDGE;
+	gfx_disc_fill(cx, ring_cy, hole_r, st_fill);
+
+	/* 金色菱形符文：随 glow 提亮，内层再叠一轮亮芯 */
+	rune = mix_color(COL_KEY_RUNE, COL_RGB(255, 246, 200), 0.25 + 0.6 * glow);
+	rune_hi = mix_color(rune, COL_RGB(255, 255, 255), 0.45);
+	for (int dy = -rune_r; dy <= rune_r; dy++) {
+		int w = rune_r - (dy < 0 ? -dy : dy);
+
+		if (w > hole_r - 1)
+			w = hole_r - 1;
+		if (w < 0)
+			continue;
 		st_fill = rune;
-		gfx_box_fill(cx - rp, cy - r / 6 - rp, cx + rp, cy - r / 6 + rp, st_fill);
-		if (glow > 0.55) {
-			st_fill = mix_color(rune, COL_RGB(255, 255, 255), 0.4);
-			gfx_box_fill(cx - r / 8, cy - r / 3, cx + r / 8, cy - r / 4, st_fill);
-		}
+		gfx_box_fill(cx - w, ring_cy + dy, cx + w, ring_cy + dy, st_fill);
+	}
+	for (int dy = -(rune_r - 2); dy <= rune_r - 2; dy++) {
+		int w = rune_r - 2 - (dy < 0 ? -dy : dy);
+
+		if (w < 0)
+			continue;
+		st_fill = rune_hi;
+		gfx_box_fill(cx - w, ring_cy + dy, cx + w, ring_cy + dy, st_fill);
+	}
+	if (rune_r - 2 < 0) {
+		st_fill = rune_hi;
+		gfx_box_fill(cx, ring_cy, cx, ring_cy, st_fill);
 	}
 }
 
