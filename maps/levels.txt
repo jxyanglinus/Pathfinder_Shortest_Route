@@ -5,7 +5,7 @@
 4|levels/level04.dat|磁石微光|normal|24|20
 5|levels/level05.dat|引铁入径|normal|28|24
 6|levels/level06.dat|空间裂隙|normal|29|25
-7|levels/level07.dat|裂隙穿行|normal|31|27
+7|levels/level07.dat|裂隙穿行|normal|34|30
 8|levels/level08.dat|钥启长廊|normal|42|38
 9|levels/level09.dat|双锁回廊|normal|48|44
 10|levels/level10.dat|棘影小径|normal|51|47
@@ -14,7 +14,7 @@
 13|levels/level13.dat|墩移开路|normal|66|62
 14|levels/level14.dat|钥门棘径|normal|72|68
 15|levels/level15.dat|石墩守门|normal|76|72
-16|levels/level16.dat|机关回廊|normal|84|80
+16|levels/level16.dat|机关回廊|normal|90|86
 17|levels/level17.dat|雾起微灯|fog|62|54
 18|levels/level18.dat|雾径寻光|fog|68|60
 19|levels/level19.dat|铁石破雾|fog|74|66
@@ -28,4 +28,4 @@
 27|levels/level27.dat|三重雾门|fog|140|132
 28|levels/level28.dat|雾海回廊|fog|155|147
 29|levels/level29.dat|机关迷城|fog|170|155
-30|levels/level30.dat|终焉雾城|fog|177|169
+30|levels/level30.dat|终焉雾城|fog|181|173
