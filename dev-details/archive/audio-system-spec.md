@@ -1,6 +1,6 @@
 # 音效系统规格
 
-> 状态：已实现并归档（阶段 1~7 全部落地：32 个预生成 WAV 音效 + 20 秒氛围循环音乐、`audio` 模块、`SyncAudio`、全事件接入、局内菜单音量/静音行与顶部提示条、`settings.txt` 持久化；现行规格已同步至 `project_description.md` 与 `README.md`）。
+> 状态：已实现并归档（阶段 1~7 全部落地：32 个预生成 WAV 音效 + 20 秒氛围循环音乐、`audio` 模块、`SyncAudio`、全事件接入、局内菜单音量/静音行与顶部提示条、`settings.txt` 持久化；现行规格已同步至 `project-spec.md` 与 `README.md`）。
 
 ## 1. 目的与范围
 
@@ -318,7 +318,7 @@ muted=0
 4. **主循环接入**：`src/main.cpp` 在 `InitWindow` 后调用 `audio_init`、`audio_update`、`audio_shutdown`。
 5. **事件接入**：按第 5 节在 `src/input.cpp` 对应状态变更处触发 `audio_play`；检查所有分支（撞墙、快速重开、失败跳过、框体确认等）不重复、不遗漏。
 6. **局内菜单与提示条 UI**：扩展局内菜单为 7 行（新增“音量”与“静音”两行），在 `include/game.h` 调整 `PAUSE_COUNT`，在 `src/input.cpp` 处理上下选择、左右调音量、确认切换静音与鼠标点击音量条/静音行，在 `src/render.cpp` 绘制 5 段音量条、百分比与静音状态；同时绘制音量/静音顶部提示条，补充 `include/font_charset.h` 的新汉字并确认 Fusion Pixel 字体覆盖。
-7. **文档与验收**：完成后同步 `dev-details/project_description.md`（局内菜单项、音量/静音交互与音频系统）、`README.md`（操作表增加局内菜单音量/静音行与 `M`/`-`/`=`，说明 `settings.txt` 与静音/音量）、`AGENTS.md`（资源同步与音频约束），并将本规格按惯例移入 `dev-details/archive/audio-system-spec.md` 并更新状态行。
+7. **文档与验收**：完成后同步 `dev-details/project-spec.md`（局内菜单项、音量/静音交互与音频系统）、`README.md`（操作表增加局内菜单音量/静音行与 `M`/`-`/`=`，说明 `settings.txt` 与静音/音量）、`AGENTS.md`（资源同步与音频约束），并将本规格按惯例移入 `dev-details/archive/audio-system-spec.md` 并更新状态行。
 
 ## 10. 验收标准
 
@@ -341,4 +341,4 @@ muted=0
 
 ### 10.3 文档
 
-- 实现完成后更新 `project_description.md`（音频系统、局内菜单新增项、快捷键、设置文件、资源结构）、`README.md`（操作说明含局内菜单音量/静音行与快捷键、设置保存、构建同步）与 `AGENTS.md`（音频资源同步与约束），本规格归档并标注已实现状态。
+- 实现完成后更新 `project-spec.md`（音频系统、局内菜单新增项、快捷键、设置文件、资源结构）、`README.md`（操作说明含局内菜单音量/静音行与快捷键、设置保存、构建同步）与 `AGENTS.md`（音频资源同步与约束），本规格归档并标注已实现状态。

@@ -1,6 +1,6 @@
 # AGENTS.md
 
-本文件面向在本仓库中工作的 AI 编码代理，说明如何安全地修改、构建、验证与提交代码。面向玩家的构建与操作说明见 `README.md`，完整玩法与界面规格见 `dev-details/project_description.md`（唯一现行规格），本文件不重复其内容。
+本文件面向在本仓库中工作的 AI 编码代理，说明如何安全地修改、构建、验证与提交代码。面向玩家的构建与操作说明见 `README.md`，完整玩法与界面规格见 `dev-details/project-spec.md`（唯一现行规格），本文件不重复其内容。
 
 ## 项目概览
 
@@ -37,12 +37,12 @@ cmake --build build
 - 地图与存档只从可执行文件所在目录读取（`GetApplicationDirectory` 拼接路径），不要依赖当前工作目录。
 - 关卡清单 `maps/levels.txt` 固定六列：`编号|地图文件|关卡名|类型（normal/fog）|步数上限|目标步数`，两级步数均为必填正整数且目标不超过上限；存档 `build/save.txt` 为 `编号 最佳步数 最佳金币数 最佳星级` 四列，读取时兼容旧版三列记录并按 1 星处理，失败不写入存档。
 - 步数超限与荆棘陷阱都会经 `input.cpp` 的 `over_step_limit`/`start_level_failed` 触发 `PHASE_FAILING`（藤蔓吞噬动画，`FAIL_ANIM_MS=1500`；期间锁定全部游玩输入，仅允许 `R`/`Enter`/`Space`/鼠标左键跳过或重开，全局音量快捷键仍生效）与 `PHASE_FAILED`（失败结算框，命中检测由 `render.h` 的 `fail_dialog_hit_button` 提供）；藤蔓动画在 `render.cpp` 的 `draw_fail_vines` 中按 4px 像素块程序化绘制并用 `platform_now_ms` 驱动，不依赖暂停补偿。星级规则集中在 `game.h` 的 `level_stars_for`：通关 1 星、金币全收 +1 星、金币全收且步数 ≤ 目标步数再 +1 星。
-- 存档 `build/save.txt` 为运行期生成，不提交；地图加载与校验规则见 `project_description.md` 第 3 节，修改地图后需保证通过校验。
+- 存档 `build/save.txt` 为运行期生成，不提交；地图加载与校验规则见 `project-spec.md` 第 3 节，修改地图后需保证通过校验。
 - 渲染性能：避免逐像素读回混合；启动时地砖与墙体烘焙为单张 `Texture2D` 图集，开屏背景转为缓存 `Texture2D`，角色正面/背面/侧面及眨眼/耳朵/尾巴变体在首次绘制时懒加载预烘焙为精灵纹理（传送过场仍走逐像素裁剪）；迷雾优先由 GLSL 片元着色器按逻辑 4×4 像素块（经 `viewScale` 换算原生像素）、Bayer 抖动与三级量化直接合成（保留 CPU 路径作为着色器失败兜底），黑白去色过渡使用与视口同尺寸的原生分辨率 `RenderTexture2D` 与 GLSL 片元着色器按 4px 逻辑块合成。
 
 ## 修改与验证惯例
 
-- 改动前先读相关代码与 `dev-details/project_description.md` 对应章节；行为、界面或数值变更后同步更新该规格文档，玩家可见的构建/操作/关卡变化再同步更新 `README.md`，两份文档分工不重复。
+- 改动前先读相关代码与 `dev-details/project-spec.md` 对应章节；行为、界面或数值变更后同步更新该规格文档，玩家可见的构建/操作/关卡变化再同步更新 `README.md`，两份文档分工不重复。
 - 只做请求范围内的改动，不顺手重构或添加无关功能。
 - 实机验证用临时 PowerShell 脚本放在仓库外（如系统 Temp 目录）启动 `build/Pathfinder.exe`，通过置顶窗口、`keybd_event`/`mouse_event` 注入输入并截图检查；raylib 按扫描码识别按键，注入 `PageUp`/`PageDown`/方向键等需带上 `MapVirtualKey` 扫描码与扩展键标志，并预留首帧资源初始化时间后再注入。
 - 需要临时改写 `build/save.txt`、`build/settings.txt` 或 `build/maps/` 时，验证结束后必须恢复原状，不把临时状态留在仓库中。

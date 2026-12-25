@@ -1,7 +1,7 @@
 # 机关玩法设计规格
 
 > 状态：已实现（阶段 1~5：失败原因与快速重开、遗迹石钥与符文石门、荆棘陷阱、苔藓石墩、地图校验与步数标定；后续已将全部关卡重制扩充为 30 关，机关按教学顺序融入全过程）。
-> 现行玩法规格以 `project_description.md` 为准；本文作为该扩展的设计与验收记录归档。
+> 现行玩法规格以 `project-spec.md` 为准；本文作为该扩展的设计与验收记录归档。
 
 ## 1. 目的与范围
 
@@ -168,7 +168,7 @@
 ### 7.3 操作说明更新
 
 - `README.md` 操作表新增：`R` 游玩中快速重开 / 失败动画中跳过并重开；`Enter`/`Space`/左键跳过失败动画。
-- `project_description.md` 输入与交互、渲染/失败流程章节同步补充；不新增界面按钮。
+- `project-spec.md` 输入与交互、渲染/失败流程章节同步补充；不新增界面按钮。
 
 ## 8. 地图校验与格式
 
@@ -212,7 +212,7 @@
 
 ## 10. 代码落点与实现阶段
 
-预计涉及文件：`include/game.h`、`src/map.cpp`、`src/input.cpp`、`src/render.cpp`、`include/render.h`、`include/font_charset.h`、`maps/levels.txt`（后续新增关卡时）、`README.md`、`dev-details/project_description.md`。
+预计涉及文件：`include/game.h`、`src/map.cpp`、`src/input.cpp`、`src/render.cpp`、`include/render.h`、`include/font_charset.h`、`maps/levels.txt`（后续新增关卡时）、`README.md`、`dev-details/project-spec.md`。
 
 建议按以下顺序分阶段实现，每阶段均可独立构建与验证：
 
@@ -229,7 +229,7 @@
    - `B` 字符、推动与压毁规则、`push_anim` 推动/压毁动画、暂停补偿与重置清理、石墩绘制、校验器加入石墩状态搜索与数量上限。
 5. **阶段五：机关融入关卡与平衡**
    - 机关优先在后续新增常规探索关卡中按需混入，或挑选合适地图做局部试点；保持迷雾、金币、收集、道具背包与星级挑战为主体，与现有关卡的探索节奏一致；
-   - 结合含机关地图的最优路线重新标定 `step_limit` 与 `target_steps`，同步 `README.md` 与 `project_description.md`。
+   - 结合含机关地图的最优路线重新标定 `step_limit` 与 `target_steps`，同步 `README.md` 与 `project-spec.md`。
 
 ## 11. 验收用例
 

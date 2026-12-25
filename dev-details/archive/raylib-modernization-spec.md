@@ -57,7 +57,7 @@
 - 鼠标悬停/点击/滚轮/背包槽位/传送选点/选关滚动在任意窗口尺寸与黑边区域行为不变。
 - 主循环稳定约 60 帧/秒，暂停冻结与恢复补偿不跳变；迷雾关不出现明显掉帧。
 - 保持 `CMAKE_CXX_STANDARD 11` 与 UTF-8 源码；不要重新引入 `<raylib.h>` 与 `<windows.h>` 同编译单元冲突；不新增 raylib 之外的第三方依赖（字体资源除外，需确认授权）。
-- 每次行为或界面变更同步更新 `README.md`、`AGENTS.md` 与 `dev-details/project_description.md` 的对应说明。
+- 每次行为或界面变更同步更新 `README.md`、`AGENTS.md` 与 `dev-details/project-spec.md` 的对应说明。
 
 ## 5. 实现状态
 

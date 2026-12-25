@@ -145,7 +145,7 @@ cmake --build build
 Pathfinder_Shortest_Route/
 ├── CMakeLists.txt        构建配置
 ├── AGENTS.md             协作与开发约定（面向 AI 编码代理）
-├── dev-details/          项目文档（project_description.md 为现行玩法规格，archive/ 为历史存档，含已归档的现代化与音效系统 Spec）
+├── dev-details/          项目文档（project-spec.md 为现行玩法规格，archive/ 为历史存档，含已归档的现代化与音效系统 Spec）
 ├── include/              头文件（含 audio.h 音频接口）
 ├── src/                  源代码（含 audio.cpp 音频模块）
 ├── resources/            应用图标资源、中文字体 fonts/ 与预生成音频 audio/（sfx/ 音效、bgm/ 氛围音乐）
@@ -156,4 +156,4 @@ Pathfinder_Shortest_Route/
 
 ## 文档
 
-完整规格、界面流转、道具与迷雾规则、音效与声音资源、美术动效及开发约束见 [project_description.md](dev-details/project_description.md)。
+完整规格、界面流转、道具与迷雾规则、音效与声音资源、美术动效及开发约束见 [project-spec.md](dev-details/project-spec.md)。

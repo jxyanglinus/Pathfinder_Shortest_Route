@@ -1,6 +1,6 @@
 # 道具系统
 
-> 归档说明：道具与背包的现行规则已并入 [../project_description.md](../project_description.md) 第 5 节；本文为整理前的历史稿，仅作存档，不再维护。
+> 归档说明：道具与背包的现行规则已并入 [../project-spec.md](../project-spec.md) 第 5 节；本文为整理前的历史稿，仅作存档，不再维护。
 
 ## 1. 总览与设计目标
 

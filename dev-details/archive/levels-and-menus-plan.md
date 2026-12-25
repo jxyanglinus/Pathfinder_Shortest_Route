@@ -1,6 +1,6 @@
 # 多关卡与菜单功能方案
 
-本文档描述在现有单关卡版本基础上增加多关卡、开屏界面、关卡选择与局内菜单的完整方案。当前阶段只落方案，不改代码；实现完成后将现行规则并入 `project_description.md` 并同步更新 `README.md`。
+本文档描述在现有单关卡版本基础上增加多关卡、开屏界面、关卡选择与局内菜单的完整方案。当前阶段只落方案，不改代码；实现完成后将现行规则并入 `project-spec.md` 并同步更新 `README.md`。
 
 ## 1. 目标与范围
 
@@ -225,7 +225,7 @@ maps/
 ### 6.6 资源与文档
 
 - `maps/map.dat` 迁移为 `maps/levels/level01.dat`，新增 `maps/levels/level02.dat`、`maps/levels/level03.dat` 与 `maps/levels.txt`。
-- 实现完成后更新 `dev-details/project_description.md`：补充界面流转、关卡清单、存档、局内菜单与结算弹窗规则。
+- 实现完成后更新 `dev-details/project-spec.md`：补充界面流转、关卡清单、存档、局内菜单与结算弹窗规则。
 - 更新 `README.md`：操作说明增加 `Esc` 局内菜单与菜单操作，地图章节改为关卡清单与关卡目录说明。
 
 ## 7. 验收标准

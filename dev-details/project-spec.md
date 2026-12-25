@@ -524,7 +524,7 @@ maps/
 | `AGENTS.md` | 面向 AI 编码代理的协作与开发约定 |
 | `README.md` | 构建、运行、操作与地图速查入口 |
 | `dev-details/` | 项目文档目录 |
-| `dev-details/project_description.md` | 当前唯一现行玩法规格（本文档） |
+| `dev-details/project-spec.md` | 当前唯一现行玩法规格（本文档） |
 | `dev-details/archive/` | 历史方案与旧稿存档（含已完成归档的 `raylib-modernization-spec.md`、`mechanics-expansion-spec.md` 与 `audio-system-spec.md`），不作为现行规范 |
 | `src/` | 项目源代码文件（含 `audio.cpp` 音效与音乐模块） |
 | `include/` | 项目头文件（含 `resource.h` 图标资源编号、`platform.h` 平台集成接口、`audio.h` 音频事件与音量接口、`game.h` 世界相机与坐标换算辅助、`font_charset.h` 字体字符集） |

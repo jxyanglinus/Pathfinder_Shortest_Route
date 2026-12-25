@@ -1,8 +1,8 @@
 # UI 改造方案：居中镜头、右上角气泡与圆环背包
 
-> 归档说明：本文档为 UI 改造阶段的历史方案与验收记录，相关功能已实现并纳入现行规范 [../project_description.md](../project_description.md)。本文仅作存档，不再维护。
+> 归档说明：本文档为 UI 改造阶段的历史方案与验收记录，相关功能已实现并纳入现行规范 [../project-spec.md](../project-spec.md)。本文仅作存档，不再维护。
 
-本文档描述在 `feat/backpack-ring` 基础上进行 UI 改造的完整方案。当前阶段只落方案，不改代码；实现完成后同步更新 `project_description.md` 与 `item-system.md`。
+本文档描述在 `feat/backpack-ring` 基础上进行 UI 改造的完整方案。当前阶段只落方案，不改代码；实现完成后同步更新 `project-spec.md` 与 `item-system.md`。
 
 ## 1. 目标与范围
 
@@ -264,7 +264,7 @@ row = map_y / CELL_SIZE
 
 实现完成后同步更新：
 
-### 8.1 `dev-details/project_description.md`
+### 8.1 `dev-details/project-spec.md`
 
 - 2.1 窗口与布局：删除右侧 400×800 信息面板；改为 1200×800 窗口、以玩家为中心的镜头、地图外纯黑。
 - 2.2 信息面板：改为右上角三个竖排气泡（步数、金币收集、当前坐标）。
