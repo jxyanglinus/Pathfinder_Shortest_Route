@@ -1827,11 +1827,19 @@ static void handle_cleared_keys(GameState *state, int foreground)
 	int up = poll_key_edge('W', foreground) | poll_key_edge(KEY_UP, foreground);
 	int down = poll_key_edge('S', foreground) | poll_key_edge(KEY_DOWN, foreground);
 	int enter = poll_key_edge(KEY_ENTER, foreground);
+	int restart = poll_key_edge('R', foreground);
 	int old_choice = state->choice;
 
 	/* 结算框不响应 Esc 关闭，仅轮询以保持按键状态同步 */
 	(void)poll_key_edge(KEY_ESCAPE, foreground);
 	/* 菜单界面下无需额外同步游玩按键状态，raylib 按键边沿按帧自然失效 */
+
+	/* 结算框按 R 直接重新开始本关 */
+	if (restart) {
+		audio_play(SOUND_RESTART);
+		game_reset(state);
+		return;
+	}
 
 	if (left)
 		move_cleared_choice(state, -1, 0);
